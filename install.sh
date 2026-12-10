@@ -10,8 +10,8 @@
 # こうすることで、導入先に元からあるローカル専用スキル・hooks と共存できる。
 # リポジトリを git pull すればリンク先の実体が更新されるので、全現場に即反映される。
 #
-# settings.json は自動編集しない。hooks の配線は templates/settings.hooks.json を
-# 手動でマージすること（既存の settings を壊さないため）。
+# settings.json は自動編集しない。hooks の配線は README の「hooks の配線」を見て
+# 手動で足すこと（既存の settings を壊さないため）。
 
 set -euo pipefail
 
@@ -47,30 +47,15 @@ link_children() {
 
 echo "==> 導入先: $DST（モード: $([ "$FORCE" = 1 ] && echo '--force 置換' || echo '既存スキップ')）"
 
-for dir in skills commands agents workflows hooks scripts references; do
+for dir in skills hooks; do
 	echo "  $dir/"
 	link_children "$SRC/$dir" "$DST/$dir"
 done
 
-echo "  rules/common/"
-link_children "$SRC/rules/common" "$DST/rules/common"
-
-echo "  plugins/local/"
-link_children "$SRC/plugins" "$DST/plugins/local"
-
-# CLAUDE.md はリンクせずコピー（導入先ごとにプロジェクト固有節を追記して育てるため）
-if [ ! -f "$DST/CLAUDE.md" ]; then
-	cp "$SRC/templates/CLAUDE.md" "$DST/CLAUDE.md"
-	echo "  CLAUDE.md ... テンプレートを配置（コピー。導入先で自由に追記）"
-else
-	echo "  CLAUDE.md ... 既存あり。templates/CLAUDE.md を参考に手動マージしてください"
-fi
-
 echo ""
 echo "==> 残りの手動ステップ:"
-echo "    1. templates/settings.hooks.json の hooks を ~/.claude/settings.json にマージ"
-echo "    2. skills/extract-testable-module/references/area-map.md に導入先リポジトリの領域表を記入"
-echo "    3. 前提 CLI の確認: gh / codex / cursor-agent / uv（README「前提ツール」参照）"
+echo "    1. hooks の配線を ~/.claude/settings.json に足す（README「hooks の配線」参照）"
+echo "    2. 前提 CLI の確認: codex / uv / node（README「前提ツール」参照）"
 echo ""
 echo "==> アンインストール: このリポジトリを指すリンクだけを外すには"
 echo "    find ~/.claude -maxdepth 3 -type l -lname \"$SRC/*\" -delete"

@@ -4,7 +4,7 @@
 
 ## codex-first プロファイル（v5 既定の波構成と最小トレース規約 C′）
 
-**波構成（CLAUDE.md「レビューの重さの振り分け（v5）」が正本）**: 深掘り波（A/D・差分規模で1〜N波・観点集inline）＋横断整合波（E。多波なら独立必須／単波は3問畳み込み）＋設計書ヒット時は整合波（C）＋認証/テナント等ヒット時はセキュリティ波（B）。Claude = scope切り・全C/Mの一次実読Verify（Codex自己Verify禁止）・統合。
+**波構成**: 深掘り波（A/D・差分規模で1〜N波・観点集inline）＋横断整合波（E。多波なら独立必須／単波は3問畳み込み）＋設計書ヒット時は整合波（C）＋認証/テナント等ヒット時はセキュリティ波（B）。Claude = scope切り・全C/Mの一次実読Verify（Codex自己Verify禁止）・統合。
 
 **最小トレース規約 C′（チャット直起動の正式レビューで義務・三者協議 REACHED 2026-07-10）**:
 - outDir を `/tmp/review-<PR|branch>-<timestamp>/` に作る（PR レビュー時は `pr.json` も置く）
@@ -55,7 +55,7 @@
 ## テンプレ B: セキュリティ特化レビュー
 
 ```
-# セキュリティチェックリスト（~/.claude/rules/common/security.md を inline 展開）
+# セキュリティチェックリスト（プロジェクトにセキュリティ規約があれば、それも inline 展開）
 - [ ] No hardcoded secrets (API keys, passwords, tokens)
 - [ ] All user inputs validated
 - [ ] SQL injection prevention (parameterized queries)
@@ -192,9 +192,9 @@ EOF
 # パターン 3: repo 外のルールを読ませる
 ~/.claude/skills/codex/scripts/codex-exec.sh 1200 exec --full-auto \
   -C "$(git rev-parse --show-toplevel)" \
-  --add-dir ~/.claude/rules \
+  --add-dir <repo 外のルールのフォルダ> \
   -o /tmp/review.md \
-  "<プロンプト本文、~/.claude/rules/common/security.md を読めと指示>"
+  "<プロンプト本文、そのフォルダのルールのファイルを最初に読めと指示>"
 ```
 
 ## 「渡さなかった情報は使われない」原則

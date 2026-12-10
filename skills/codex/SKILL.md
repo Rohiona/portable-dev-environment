@@ -139,7 +139,7 @@ Codex は Claude のメモリも CLAUDE.md も自動では読まない。下記 
 | 方式 | いつ使う | 例 |
 |---|---|---|
 | **inline 展開** | ルール・要件書・メモリが短い（～数千字）、確実に伝えたい | CLAUDE.md の要点・security.md 全文・要件書のサマリをプロンプト本文に直書き |
-| **`--add-dir` + 明示 Read 指示** | 対象が repo 外（`~/.claude/rules/` 等） or 長文ドキュメント複数 | `--add-dir ~/.claude/rules` + プロンプト内で「`~/.claude/rules/common/security.md` を最初に読め」と指示 |
+| **`--add-dir` + 明示 Read 指示** | 対象が repo 外のルールのフォルダ or 長文ドキュメント複数 | `--add-dir <そのフォルダ>` + プロンプト内で「`<そのフォルダ>/security.md` を最初に読め」と指示 |
 | **パス渡し（repo 内相対）** | 対象が `-C` で指定した repo の中にある | プロンプトに `design_doc/xxx/requirements.md を読んで` と書く。`--full-auto` or workspace-write なら読める |
 
 **重い重い時のコツ**:
