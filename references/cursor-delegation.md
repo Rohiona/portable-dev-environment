@@ -61,4 +61,3 @@ cursor agent -p --trust --force --workspace=<現worktree> --model composer-2.5 -
 ## フォールバックと関連正本
 
 - Cursor 起動不可（未ログイン・障害・トークン/レート枯渇・timeout）→ general-purpose サブエージェントで実装（自走を維持）。GUI 手動ハンドオフは明示依頼時のみ。
-- autonomous-dev run では、Cursor 委譲は `~/.claude/workflows/autodev-downstream.js` の Implement プロンプトが正本（旧 雛形1-C = subagent-prompts.md は 2026-07-03 の v3 再編で Workflow へ統合・廃止。経緯は `~/.claude/skills/autonomous-dev/references/rationale.md`）。

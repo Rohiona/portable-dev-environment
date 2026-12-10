@@ -19,7 +19,7 @@ description: テストコードに紛れ込む「何も検証していないテ�
 
 - **テストを書き終えた直後** — コミット前・報告前に、自分が書いたテストを一度この観点で点検するターンとして
 - **`extract-testable-module` などの実装系スキルの仕上げ** — 切り出し後に書いたテストの健全性ゲートとして
-- **PR レビューでテストの健全性を見るとき** — `hahifuhe:review-all` の Phase 2 から read-only で起動される（後述）
+- **PR レビューでテストの健全性を見るとき** — read-only で点検し、レポートだけを返す
 - **明示的な依頼** — 「無意味なテスト/トートロジー/メタテストを探して」「テストを棚卸し/掃除して」など
 
 ## 何を検出するか（5 類型）
@@ -76,7 +76,7 @@ bash ~/.claude/skills/tautology-test-detector/scripts/prefilter.sh \
 
 ## 重大度と GO/NO-GO
 
-トートロジー/メタテストは**リリースを止める瑕疵ではない**（振る舞いの誤りではなく、無価値資産の蓄積）。`hahifuhe:review-all` に組み込む際の既定 severity は **Minor**。したがって GO 判定（Critical=0 かつ Major=0）の数式は変えない。例外的に Major 相当に上げるのは「そのテストの存在が**有効なテストの不在を偽装している**」と判断できる場合のみ（例: 唯一のカバレッジに見えて実は mock-only zero-value で、本物の検証が 0 件）。
+トートロジー/メタテストは**リリースを止める瑕疵ではない**（振る舞いの誤りではなく、無価値資産の蓄積）。レビューに組み込む際の既定 severity は **Minor**。したがって GO 判定（Critical=0 かつ Major=0）の数式は変えない。例外的に Major 相当に上げるのは「そのテストの存在が**有効なテストの不在を偽装している**」と判断できる場合のみ（例: 唯一のカバレッジに見えて実は mock-only zero-value で、本物の検証が 0 件）。
 
 ## やってはいけないこと
 
@@ -89,6 +89,6 @@ bash ~/.claude/skills/tautology-test-detector/scripts/prefilter.sh \
 ## 参照ファイル
 
 - `references/detection-criteria.md` — 5 類型の定義・実例・書換方針・「明白/議論あり」の線引き・誤検出ガードの詳細
-- `references/learned-lenses.md` — 人間レビュアーの指摘から `/hahifuhe:review-retro` が蒸留した学習観点（5 類型に上乗せして adjudicate 時に併読。空なら 5 類型のみ）
+- `references/learned-lenses.md` — 人間レビュアーの指摘から蒸留した学習観点（5 類型に上乗せして adjudicate 時に併読。空なら 5 類型のみ）
 - `references/static-prefilter.md` — ripgrep パターン集と各パターンの誤検出帯域
 - `scripts/prefilter.sh` — 静的プレフィルタ本体（`command rg`/`command grep` で profile 上書きを回避）

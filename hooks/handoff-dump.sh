@@ -47,38 +47,6 @@ if [ -n "$GIT" ] && [ "$cwd" != "unknown" ] && "$GIT" -C "$cwd" rev-parse --is-i
 	fi
 fi
 
-# --- In-progress autonomous-dev run? -----------------------------------------
-# autonomous-dev keeps its run state on disk (design_doc/{feature}/autodev/{run}/
-# state.json). If the most-recently-touched run under this cwd was updated
-# recently (within 24h) AND is not at a terminal phase, surface it so the next
-# session knows a flow is mid-execution and how to resume it. Detection is
-# best-effort, scoped to autonomous-dev only, and never blocks SessionEnd.
-autodev_section="" ; ad_feature="" ; ad_run="" ; ad_phase="" ; ad_stopped="" ; ad_appr="" ; ad_gates="" ; ad_run_dir="" ; ad_esc=""
-if [ "$cwd" != "unknown" ] && [ -d "$cwd/design_doc" ]; then
-	# Newest state.json modified in the last 24h (1440 min). BSD stat (darwin).
-	state_file=$(find "$cwd/design_doc" -type f -path '*/autodev/*/state.json' -mmin -1440 -print0 2>/dev/null \
-		| xargs -0 stat -f '%m %N' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
-	if [ -n "$state_file" ] && [ -f "$state_file" ]; then
-		ad_phase=$("$JQ" -r '.phase // "?"' "$state_file" 2>/dev/null)
-		ad_stopped=$("$JQ" -r '.stopped // false' "$state_file" 2>/dev/null)
-		# Terminal = reached the pr phase and not waiting on a human. Anything
-		# else that was touched recently counts as still in progress.
-		if ! { [ "$ad_phase" = "pr" ] && [ "$ad_stopped" = "false" ]; }; then
-			ad_feature=$("$JQ" -r '.feature // "?"' "$state_file" 2>/dev/null)
-			ad_run=$("$JQ" -r '.run_id // "?"' "$state_file" 2>/dev/null)
-			ad_appr=$("$JQ" -r '(.approvals // {}) | to_entries | map("\(.key)=\(.value)") | join(", ")' "$state_file" 2>/dev/null)
-			[ -n "$ad_appr" ] || ad_appr="なし"
-			ad_gates=$("$JQ" -r '(.gates // {}) | to_entries | map("\(.key)=\(if .value.green then "green" else "red(\(.value.errors // "?"))" end)") | join(", ")' "$state_file" 2>/dev/null)
-			[ -n "$ad_gates" ] || ad_gates="未記録"
-			ad_run_dir=$(dirname "$state_file")
-			if [ "$ad_stopped" = "true" ] && [ -f "$ad_run_dir/escalations.jsonl" ]; then
-				ad_esc=$(tail -n1 "$ad_run_dir/escalations.jsonl" 2>/dev/null | "$JQ" -r '.reason // empty' 2>/dev/null)
-			fi
-			autodev_section="yes"
-		fi
-	fi
-fi
-
 # cwd -> slug (mirror Claude's project-dir encoding: '/' -> '-')
 slug=$(printf '%s' "$cwd" | sed 's#/#-#g')
 outdir="$HOME/.claude/handoff/$slug"
@@ -133,20 +101,6 @@ ended=$(date '+%Y-%m-%d %H:%M:%S %z' 2>/dev/null)
   printf -- '- cwd: `%s`\n' "$cwd"
   printf -- '- ended: %s (reason: %s)\n' "$ended" "$reason"
   printf -- '- transcript: `%s`\n\n' "$transcript"
-  if [ "$autodev_section" = "yes" ]; then
-    printf -- '## 実行中のフロー（autonomous-dev・要確認）\n\n'
-    printf -- '- 機能: `%s` / run: `%s`\n' "$ad_feature" "$ad_run"
-    if [ "$ad_stopped" = "true" ]; then
-      printf -- '- 現フェーズ: `%s` ⚠️ **stopped:true＝人間の応答待ちで中断中**\n' "$ad_phase"
-    else
-      printf -- '- 現フェーズ: `%s`（自走中・終端 pr 未到達）\n' "$ad_phase"
-    fi
-    printf -- '- 承認: %s\n' "$ad_appr"
-    printf -- '- ゲート: %s\n' "$ad_gates"
-    [ -n "$ad_esc" ] && printf -- '- 最新エスカレーション: %s\n' "$ad_esc"
-    printf -- '- run_dir: `%s`\n' "$ad_run_dir"
-    printf -- '- 再開: `bash ~/.claude/skills/autonomous-dev/scripts/bucket.sh read %s` で現在地を確認し、autonomous-dev の `references/pipeline.md` に従って続行（stopped:true なら最新 escalation を AskUserQuestion → `bucket.sh answer` で回答を書き戻して再開）\n\n' "$ad_run_dir"
-  fi
   printf -- '---\n\n'
   printf '%s\n' "$body"
 } > "$out" 2>/dev/null

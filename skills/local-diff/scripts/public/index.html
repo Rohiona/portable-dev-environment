@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Diff</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="topbar">
+  <button id="btn-sidebar" class="icon-btn" title="ファイル一覧を出し入れする" aria-label="ファイル一覧を出し入れする">☰</button>
+  <div id="title">
+    <span id="repo-name"></span>
+    <span id="compare"></span>
+  </div>
+  <div id="mode" class="seg" role="group" aria-label="比べる範囲">
+    <button data-mode="unpushed" title="まだ push していない変更すべて（push していないコミットと、未コミットの変更）">push 前</button>
+    <button data-mode="uncommitted" title="最後のコミットから後の変更（ステージ済みと未追跡のファイルも含む）">未コミット</button>
+    <button data-mode="staged" title="git add した変更だけ">ステージ済み</button>
+    <button data-mode="branch" title="選んだブランチから分岐した後の変更すべて（未コミットの変更も含む）">ブランチと比較</button>
+  </div>
+  <div class="spacer"></div>
+  <div id="view" class="seg" role="group" aria-label="表示の形">
+    <button data-view="unified">縦に並べる</button>
+    <button data-view="split">左右に並べる</button>
+  </div>
+  <label class="ctl">前後の行
+    <select id="ctx">
+      <option value="3">3 行</option>
+      <option value="10">10 行</option>
+      <option value="30">30 行</option>
+      <option value="all">ファイル全体</option>
+    </select>
+  </label>
+  <label class="ctl"><input type="checkbox" id="ws"> 空白の違いを無視</label>
+  <button id="btn-theme" class="icon-btn" title="明るい表示と暗い表示を切り替える" aria-label="明るい表示と暗い表示を切り替える">◐</button>
+  <span id="status" title="数秒おきに差分を取り直しています"><span class="dot"></span><span id="status-text">自動更新</span></span>
+  <button id="btn-refresh" class="btn" title="差分を今すぐ取り直す">↻ 更新</button>
+  <button id="btn-commit" class="btn primary" hidden>コミット<span id="commit-count"></span></button>
+</header>
+
+<div id="layout">
+  <aside id="sidebar">
+    <input id="filter" type="search" placeholder="ファイル名で絞り込む" autocomplete="off" spellcheck="false">
+    <nav id="tree"></nav>
+  </aside>
+  <main id="main">
+    <div id="summary"></div>
+    <div id="files"></div>
+  </main>
+</div>
+
+<dialog id="commit-dlg">
+  <form id="commit-form">
+    <h2>コミット</h2>
+    <div class="dlg-note" id="commit-where"></div>
+    <label class="dlg-label" for="commit-msg">コミットメッセージ</label>
+    <textarea id="commit-msg" rows="3" placeholder="1 行目に要約を書く（⌘ + Enter でコミット）" spellcheck="false"></textarea>
+    <div class="dlg-row">
+      <span class="dlg-label">コミットするファイル<span id="commit-picked"></span></span>
+      <span class="spacer"></span>
+      <button type="button" class="link-btn" data-pick="all">すべて選ぶ</button>
+      <button type="button" class="link-btn" data-pick="none">すべて外す</button>
+      <button type="button" class="link-btn" data-pick="viewed" title="「確認済み」の印を付けたファイルだけにチェックを入れる">確認済みだけ選ぶ</button>
+    </div>
+    <div id="commit-files"></div>
+    <div id="commit-error" hidden></div>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="commit-cancel">キャンセル</button>
+      <button type="submit" class="btn primary" id="commit-go">コミットする</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+
+<!-- 画面のスクリプトは js/ のファイルに分かれていて、app.js がそれらを読み込む。 -->
+<script type="module" src="/app.js"></script>
+</body>
+</html>

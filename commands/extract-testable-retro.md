@@ -7,8 +7,7 @@ argument-hint: "[--session <id> | --pr <番号> | (引数なし=増分スイー�
 
 ## 概要
 `extract-testable-module` の自己点検が見落とした「責務過多/テスト不能」を、**人間（閣下）がセッション中に
-実コードを指して出した指摘**をオラクルに学習観点(lens)へ蒸留する。bugbot-review-retro / hahifuhe:review-retro の
-**責務設計版**。lens は有界な「判断の枠」（事例メモにしない＝lens lint で担保）、生ケースは `cases.jsonl` に蓄積。
+実コードを指して出した指摘**をオラクルに学習観点(lens)へ蒸留する。lens は有界な「判断の枠」（事例メモにしない＝lens lint で担保）、生ケースは `cases.jsonl` に蓄積。
 
 ## このコマンドを実行したら初めにやること
 「extract-testable-retro.md を実行」と出力すること。
@@ -22,7 +21,7 @@ argument-hint: "[--session <id> | --pr <番号> | (引数なし=増分スイー�
 
 ## モード
 - **増分スイープ**（引数なし）: `.retro-state.json` の `last_ts` より後の補正発話だけを全 transcript から拾う。普段使い。
-- **狙い撃ち**（`--session <id>` / `--pr <番号>`）: 指定セッション or PR だけを対象（review-retro と同じ使い方）。栞は前進させない。
+- **狙い撃ち**（`--session <id>` / `--pr <番号>`）: 指定セッション or PR だけを対象。栞は前進させない。
 
 ## 手順
 

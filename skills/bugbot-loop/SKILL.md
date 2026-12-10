@@ -10,7 +10,7 @@ Cursor Bugbot（GitHub PR 上の `cursor[bot]` レビュアー）の指摘対応
 LGTM まで安定して回すためのオーケストレーション。
 
 このスキルは**手順と配線**を提供する。**「どこまで直すか」の判断は依頼者の承認**を通す
-（自動で直しに走らない）。根本診断は `codex` / `hahifuhe-discuss-review` に委譲してよい。
+（自動で直しに走らない）。根本診断は `codex` に委譲してよい。
 
 ## いつ使うか
 
@@ -36,7 +36,7 @@ LGTM まで安定して回すためのオーケストレーション。
       verdict=LGTM     → ループ停止。TaskStop で監視を止め、依頼者に報告して終了
       verdict=FINDINGS → findings.sh <PR> <SINCE> で個別指摘を抽出 → [4] へ
 [4] トリアージ → references/triage.md に従い、根本/到達可能性/副作用/スコープを評価
-                必要なら codex / hahifuhe-discuss-review でクロスチェック
+                必要なら codex でクロスチェック
                 → 依頼者に「直す/据え置く」を提示し承認を得る（AskUserQuestion 等）
 [5] 対応:
       直す     → コード修正(+テスト) → 型/lint/テスト green を確認
@@ -50,16 +50,6 @@ LGTM まで安定して回すためのオーケストレーション。
 
 LGTM の signal は本文の「found no new issues!」「didn't find」等。`watch.sh` が自動判定し、
 LGTM 検知で exit する（Monitor は完了通知を出す）。
-
-## 自動学習（仮想Bugbot へのフィードバック）
-
-新規 FINDINGS を検知した各ラウンド（[3]→[4]）で、**本物 Bugbot の指摘とローカル `/bugbot-review` 出力を同一コミットで突合**し、ローカルが落とした観点（Missed）を仮想Bugbot の **観点集へ自動で蒸留** する。
-
-- 対象コミット: Bugbot レビュー本文の SHA（本文SHA一致判定で確定）。同 SHA のローカル出力は `~/.claude/bugbot-logs/<branch>-<shortsha>.md`。無ければ当該 SHA で `/bugbot-review` を実行して生成。
-- 突合 → 全 Missed を生ログ `~/.claude/agents/bugbot-review.cases.jsonl` に追記（provenance）。各 Missed に **実害ゲート**（security/perf/UX/正しさに実害があるか。条件付きでも実害あれば対象）を適用し、通ったもので **観点集 `~/.claude/agents/bugbot-review.lenses.md` を蒸留更新**（既存観点でカバー済みなら追加せず、未カバーなら一般化して新観点を追加。重複追加しない・上限超過で統合提案）。
-- **Extra**（ローカル○・本物×）は **レポートのみ**（観点化・抑制しない。生ログには残してよい）。
-- 詳細手順（突合・蒸留・上限統合）は `/bugbot-review-retro` と同一。LGTM 到達後に1回回してもよい。
-- 目的: PR で出た Bugbot 指摘を仮想Bugbot が次回から先回りで拾い、**PR 上の無駄な往復を逓減**させる。
 
 ## スクリプト早見
 

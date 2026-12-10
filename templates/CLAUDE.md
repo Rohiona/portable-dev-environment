@@ -8,19 +8,18 @@
 `bash ~/.claude/plugins/local/clipboard-screenshot/skills/clipboard-screenshot/scripts/save_clipboard_image.sh` で `/tmp/clipboard_screenshot.png` に保存 → Read で画像認識 → 文脈に応じて説明。
 失敗時は画像なしの可能性 → Cmd+Ctrl+Shift+3（全画面）/ Cmd+Ctrl+Shift+4（範囲）で再取得を依頼。
 
-## レビュー運用（自己レビュー → PR → retro の学習ループ）
+## レビュー運用（自己レビュー → PR）
 
-push/PR 前に `pnpm check`（またはプロジェクトの静的チェック）と並んで **`/hahifuhe:review-all`**（または軽量に `/bugbot-review`）を回し、Bugbot・人間レビュアーが指摘しそうな実バグを先回りで潰す（Bugbot・人間を初回検出の場にしない。本物 Bugbot は push 後必ず走るため、先回りを省くと往復コストで返ってくる）。
-フロー: 実装 → 静的チェック/test → レビュー → 修正 → push & PR →（Bugbot＋人間が最終ゲート）→ **`/review-retro <PR>`** で全指摘を観点集へ蒸留。
+push/PR 前に `pnpm check`（またはプロジェクトの静的チェック）と並んで **codex スキルのレビュー（下記 codex-first）** を回し、Bugbot・人間レビュアーが指摘しそうな実バグを先回りで潰す（Bugbot・人間を初回検出の場にしない。本物 Bugbot は push 後必ず走るため、先回りを省くと往復コストで返ってくる）。
+フロー: 実装 → 静的チェック/test → レビュー → 修正 → push & PR →（Bugbot＋人間が最終ゲート）。
 重いバックグラウンドレビューは、**ユーザーの明示依頼または push/PR 前のときだけ**起動する。
 
 **既定プロファイル = codex-first**: Codex の深掘り波＋横断整合波（＋設計書ヒット時は整合波・認証/テナント/secret/CORS/webhook 署名/IAM に diff が触れる時はセキュリティ波）で回し、**Claude の役割 = scope 切り／全 C/M 所見の一次コード実読 Verify（Codex 自己 Verify 禁止 = 相関バイアス）／統合・コメント下書き**。重さ判定は 30 秒機械判定・迷ったら重い側（fail-closed）。
 - 設計書（design_doc/要件書）付きなら整合観点はスキップ不可。着手時に `gh pr diff <N> --name-only | grep design_doc/` と PR 本文の設計書リンク有無を機械チェック
-- フル review-all への格上げ = 「誰の目も未着 × 危険領域（認証/テナント/課金/データ破壊/移行）」の重複時／ユーザーの明示指定／必須波の失敗時（Codex 起動不可のフォールバックもフル）
 - **Codex レビューはどんなに軽い経路でも必ず入れる**。依頼文にはテスト健全性（トートロジー検出）・横展開チェック・既知指摘の重複除外を毎回明示同梱する（Codex に常設観点は無い）
 
-波構成・テンプレ・トレース義務・試行ゲート・実測根拠の詳細（正式レビュー着手前に一読）: `~/.claude/references/review-policy-v5.md`
-その他の正本: Bugbot 手順=`~/.claude/agents/bugbot-review.md`／プロジェクト固有=`.cursor/BUGBOT.md`／配置図=`~/.claude/references/review-system-map.md`
+波構成・テンプレ・トレース義務・実測根拠の詳細（正式レビュー着手前に一読）: `~/.claude/references/review-policy-v5.md`
+その他の正本: プロジェクト固有=`.cursor/BUGBOT.md`／PR 後の Bugbot 対応=`bugbot-loop` スキル
 
 ## レビュー用ワークツリーの命名と一括掃除
 
@@ -75,7 +74,7 @@ AIがコードを書く現在、人間換算の作業時間はもはや意思決
 
 ## 判断は三者協議を挟む（人間エスカレーションは最後の手段）
 
-判断が要る場面で、すぐユーザーに意見を求めない。まず AI 側で判断を完結させる: 単独判断、または論点が割れそう・重い時は `sansha-kyogi` スキル（Claude + Codex + Cursor をファイルベースで議論させ結論だけ回収）か `general-purpose`／`hahifuhe-*` サブエージェント並列で協議して収束。設計・方針判断は独断せず最低一度は AI でぶつける。AI で決着しない時だけ `AskUserQuestion` で論点を絞って仰ぐ。
+判断が要る場面で、すぐユーザーに意見を求めない。まず AI 側で判断を完結させる: 単独判断、または論点が割れそう・重い時は `sansha-kyogi` スキル（Claude + Codex + Cursor をファイルベースで議論させ結論だけ回収）か `general-purpose` サブエージェント並列で協議して収束。設計・方針判断は独断せず最低一度は AI でぶつける。AI で決着しない時だけ `AskUserQuestion` で論点を絞って仰ぐ。
 
 **必ずユーザーに上げる例外**（三者協議をスキップ）: 不可逆操作・本番反映・コスト発生・破壊的変更／スコープ確定（下の「Scope 宣言」）／主観的トレードオフ（速度 vs 品質等）。
 ※ epistemic-honesty は維持。協議で収束した結論も一次情報の裏取りは省かない。
@@ -87,8 +86,7 @@ AIがコードを書く現在、人間換算の作業時間はもはや意思決
 
 ## レビューゲート（フル再実行・GO/LGTM まで止めない）
 
-レビューは指摘を修正したら**必ずフルでもう一度回し**、GO（review-all は Critical 0 かつ Major 0）/ LGTM に到達するまで繰り返す。到達前に「完了」「push 可」と報告しない。観点は実際に起動して回す（自前要約で速く見せない）。
-唯一の例外 = round≥2 で `mode=delta` を明示した時のみ、review-all が機械ゲート全 pass を条件に差分レビューへ縮小する（fail-closed。認証/認可/テナント/secret/CORS/webhook 署名/IAM に触れる diff は delta 不可。delta を "full review" と称さない。ゲート定義の正本: `~/.claude/skills/hahifuhe-review-all/references/delta-scope-design.md`）。
+レビューは指摘を修正したら**必ずフルでもう一度回し**、GO（Critical 0 かつ Major 0）/ LGTM に到達するまで繰り返す。到達前に「完了」「push 可」と報告しない。観点は実際に起動して回す（自前要約で速く見せない）。
 設計・方針レビューも同様: NO-GO を受けた改訂版は同じレビュアーに再確認させてからユーザーに出す（省略時は改訂差分と省略した旨を明示）。
 
 ## 他人の PR をレビューするとき（作者判定でモード分岐）
