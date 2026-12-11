@@ -1,0 +1,26 @@
+// title: 注文まわりのデータの関係
+//
+// データの関係の見本。この種類だけ左から右（rankdir=LR）に描く。
+// 線は「参照する側 → 参照される側」の向きにそろえ、ラベルに参照に使う項目を書く。
+// 生成：python3 scripts/render_diagrams.py assets/example-data-relations.dot
+
+digraph "example_data_relations" {
+  graph [bgcolor="transparent", rankdir=LR, nodesep=0.38, ranksep=0.52, pad=0.25, splines=polyline];
+  node  [fontname="Noto Sans CJK JP", fontsize=13, margin="0.18,0.14", style="rounded,filled", fontcolor="#19334D", penwidth=1.25];
+  edge  [fontname="Noto Sans CJK JP", fontsize=10, color="#647A8E", fontcolor="#4D6176", arrowsize=0.7];
+
+  node [shape=cylinder, fillcolor="#E8F1FC", color="#8DB4DA"];
+  customers [label="会員\ncustomers"];
+  orders    [label="注文\norders"];
+  items     [label="注文の明細\norder_items"];
+  products  [label="商品\nproducts"];
+  stocks    [label="在庫\nstocks"];
+
+  audit [label="変更の記録\naudit_logs\n（追記のみ）", shape=box, fillcolor="#E0F2F0", color="#38998F"];
+
+  orders -> customers [label="customer_id"];
+  items  -> orders    [label="order_id"];
+  items  -> products  [label="product_id"];
+  stocks -> products  [label="product_id"];
+  audit  -> orders    [label="order_id", style=dashed];
+}

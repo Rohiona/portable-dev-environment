@@ -1,0 +1,28 @@
+// title: 注文の受付から在庫の引き当てまで
+//
+// 処理の流れの見本。形と色の使い分けは references/style-guide.md の表のとおり。
+// 生成：python3 scripts/render_diagrams.py assets/example-flow.dot
+
+digraph "example_flow" {
+  graph [bgcolor="transparent", rankdir=TB, nodesep=0.38, ranksep=0.52, pad=0.25, splines=polyline];
+  node  [fontname="Noto Sans CJK JP", fontsize=13, margin="0.18,0.14", style="rounded,filled", fontcolor="#19334D", penwidth=1.25];
+  edge  [fontname="Noto Sans CJK JP", fontsize=10, color="#647A8E", fontcolor="#4D6176", arrowsize=0.7];
+
+  receive  [label="注文を受け付ける\nreceive_order", shape=box, fillcolor="#F3F7FB", color="#C8D6E3"];
+  validate [label="入力は正しい？", shape=diamond, fillcolor="#FFF6DB", color="#D3B266"];
+  reject   [label="注文を断る\nrejected", shape=box, fillcolor="#FFF1E7", color="#DBA275"];
+  stock_db [label="在庫\nstocks", shape=cylinder, fillcolor="#E8F1FC", color="#8DB4DA"];
+  enough   [label="在庫は足りる？", shape=diamond, fillcolor="#FFF6DB", color="#D3B266"];
+  reserve  [label="在庫の引き当てと注文の確定を\n1つのトランザクションで書く", shape=box, fillcolor="#E0F2F0", color="#38998F"];
+  backlog  [label="入荷待ちにする\nbackordered", shape=box, fillcolor="#FFF1E7", color="#DBA275"];
+  done     [label="注文の確定\nconfirmed", shape=box, fillcolor="#E5F2E8", color="#83AA8B"];
+
+  receive  -> validate;
+  validate -> reject   [label="正しくない"];
+  validate -> stock_db [label="正しい"];
+  stock_db -> enough   [label="数を読む"];
+  enough   -> reserve  [label="足りる"];
+  enough   -> backlog  [label="足りない"];
+  reserve  -> done;
+  backlog  -> stock_db [label="入荷したら読み直す", style=dashed];
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PRのADRインラインコメント"
+  short_description: "コードの役割・目的・採用理由をPRの差分上に残すADRコメントを作る"
+  default_prompt: "$pr-adr-comments を使って、このPRの差分に設計判断を説明するADRインラインコメントを付けてください。"

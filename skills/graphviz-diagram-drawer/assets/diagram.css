@@ -1,0 +1,116 @@
+/* 図のまわりの見た目。値は references/style-guide.md の「HTML の見た目」と同じ。
+   本文の CSS は含まない。HTML の <style> に貼るか、<link> で読み込む。 */
+
+:root {
+  --diagram-ink: #152f46;
+  --diagram-muted: #587082;
+  --diagram-accent: #117d77;
+}
+
+figure.diagram {
+  margin: 26px 0;
+  border: 1px solid #cddce6;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #fff;
+}
+figure.diagram figcaption {
+  padding: 12px 18px;
+  border-bottom: 1px solid #d9e5ed;
+  font-size: 14px;
+  font-weight: 700;
+  background: #f4f8fb;
+}
+figure.diagram figcaption span {
+  font: 700 11px sans-serif;
+  letter-spacing: .12em;
+  color: var(--diagram-accent);
+  margin-right: 12px;
+}
+.svg-wrap {
+  padding: 16px 14px;
+  overflow: auto;
+  text-align: center;
+}
+.svg-wrap svg {
+  display: block;
+  margin: auto;
+  min-width: 650px;
+  max-width: 100%;
+  height: auto;
+}
+.figure-tools {
+  padding: 8px 14px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid #edf2f6;
+}
+.figure-tools button {
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--diagram-ink);
+  background: #fff;
+  border: 1px solid #b9ccd9;
+  border-radius: 4px;
+  padding: 7px 12px;
+}
+.figure-tools small {
+  font-size: 11px;
+  color: var(--diagram-muted);
+}
+
+dialog#zoom {
+  max-width: 96vw;
+  width: 94vw;
+  max-height: 94vh;
+  border: 1px solid #becfdc;
+  border-radius: 6px;
+  padding: 20px;
+  background: #fff;
+}
+dialog#zoom::backdrop {
+  background: #102539bd;
+}
+dialog#zoom .close {
+  float: right;
+  font: 14px sans-serif;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+dialog#zoom .zoom-content {
+  overflow: auto;
+  max-height: 80vh;
+  padding: 20px;
+  clear: both;
+}
+dialog#zoom svg {
+  max-width: none;
+  min-width: 700px;
+  width: auto;
+  height: auto;
+}
+
+@media (max-width: 760px) {
+  .svg-wrap svg {
+    min-width: 580px;
+    max-width: none;
+  }
+}
+
+@media print {
+  .figure-tools,
+  dialog#zoom {
+    display: none !important;
+  }
+  figure.diagram {
+    break-inside: avoid;
+  }
+  .svg-wrap svg {
+    min-width: 0;
+    max-width: 100%;
+    max-height: 230mm;
+  }
+}
