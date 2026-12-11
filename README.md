@@ -9,6 +9,7 @@ Claude Code の自作スキルと hooks を、ほかの環境へ持ち運ぶた�
 | `skills/codex` | Codex CLI にコード生成・編集・レビューを任せるスキル | `~/.claude/skills/` |
 | `skills/local-diff` | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出すスキル | `~/.claude/skills/` |
 | `skills/memory` | セッションをまたぐ記録と、意味の近さでの検索（SQLite + ChromaDB） | `~/.claude/skills/` |
+| `skills/tsutaeru` | 日本語の文章を、伝わる順に組み立ててから、意味を変えずに自然な言い回しへ整える | `~/.claude/skills/` |
 | `hooks/memory-recall-detect.py` | 「思い出して」などの発言を見つけて、memory スキルを使うよう促す hook | `~/.claude/hooks/` |
 
 ## 導入手順
