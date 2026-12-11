@@ -1,0 +1,5 @@
+# Zed や各ツールが作るもの（設定ではないので入れない）
+prompts/
+themes/
+html-preview/node_modules/
+html-preview/.cache/

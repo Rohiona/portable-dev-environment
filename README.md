@@ -1,6 +1,6 @@
-# development-skills
+# portable-dev-environment
 
-Claude Code の自作スキルと hooks を、ほかの環境へ持ち運ぶためのリポジトリ。`~/.claude` の下にリンクを張って使う。
+Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分の開発環境を、ほかの Mac へ持ち運ぶためのリポジトリ。`~/.claude` の下にリンクを張って使う。
 
 ## 構成
 
@@ -16,18 +16,22 @@ Claude Code の自作スキルと hooks を、ほかの環境へ持ち運ぶた�
 | `skills/worktree` | git のワークツリーの置き場所（`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>`）と、作り方・片付け方 | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `hooks/check-worktree-path.py` | `git worktree add` / `move` の作り先が worktree スキルの決まりと違えば、正しいパスを示して止める hook | `~/.claude/hooks/` |
 | `hooks/japanese-reply-reminder.py` | 送信のたびに「日本語で、結論から、短く、主語を書いて返答する」という指示を足す hook | `~/.claude/hooks/` |
+| `local-tools/shell/*.zsh` | zsh の設定（シェルの基本・git の短縮・プロンプト・peco）。まとまりごとに選んで `~/.zshrc` から読み込む | `~/.zshrc` から `source` |
+| `local-tools/zed/` | Zed の設定（settings・keymap・tasks、HTML プレビュー、AI 用のコピー） | `~/.config/zed` をフォルダごとリンク |
 
 ## 導入手順
 
 ```bash
-git clone git@github-personal:Rohiona/development-skills.git ~/Projects/development-skills
+git clone git@github-personal:Rohiona/portable-dev-environment.git ~/Projects/portable-dev-environment
 ```
 
-clone したら、Claude Code に「development-skills の SETUP.md の手順で導入して」と頼む。[SETUP.md](SETUP.md) は Claude Code が読んで実行するための手順書。スキル・hook・CLAUDE.md の節を 1 つずつ説明し、入れるかどうかをユーザーが決めながら、次のことを行う。
+clone したら、Claude Code に「portable-dev-environment の SETUP.md の手順で導入して」と頼む。[SETUP.md](SETUP.md) は Claude Code が読んで実行するための手順書。スキル・hook・CLAUDE.md の節・zsh と Zed の設定を 1 つずつ説明し、入れるかどうかをユーザーが決めながら、次のことを行う。
 
 - 入れると決めたスキルと hook を、`~/.claude` の下へリンクする。
-- `~/.claude/settings.json` に hook を配線する。
+- `~/.claude/settings.json` に hook を配線し、statusLine（画面の下の表示）を足す。
 - `~/.claude/CLAUDE.md` に、返答の書き方と差分の URL の節を足す。
+- `~/.config/zed` を、リポジトリの Zed の設定へのリンクにする。
+- `~/.zshrc` から、選んだ zsh の設定を読み込む。peco などの前提のツールは、Homebrew から入れる。
 - 前提のツールがそろっているかを確かめる。
 
 決まったスクリプトではなく手順書にしているのは、環境ごとにパスや入っているツールが違い、既存の設定と合わせる判断が要るため。
@@ -41,6 +45,8 @@ clone したら、Claude Code に「development-skills の SETUP.md の手順で
 | Node.js（`node`） | local-diff | local-diff スキルが動かない |
 | Codex CLI（`codex`） | codex | codex スキルが動かない |
 | Graphviz（`dot`）、Noto Sans CJK JP（なくてもよい） | graphviz-diagram-drawer | 図を SVG にできない。フォントだけないときは、ほかの日本語フォントで描かれ、配置が少しずれることがある |
+| Homebrew、`peco`、coreutils（`tac`） | `local-tools/shell/peco.zsh` | peco での選択が動かない |
+| Zed、Node.js、Google Chrome | `local-tools/zed/`（HTML プレビューに Node.js と Chrome が要る） | HTML プレビューが動かない |
 
 ## Memory について
 

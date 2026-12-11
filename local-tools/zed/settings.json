@@ -1,0 +1,312 @@
+{
+  // ========================================
+  // セキュリティ
+  // ========================================
+  "icon_theme": "Material Icon Theme",
+  "session": {
+    "trust_all_worktrees": false
+  },
+
+  // ========================================
+  // AIエージェント
+  // ========================================
+  "agent_servers": {
+    "codex-acp": {
+      "type": "registry"
+    },
+    "claude-acp": {
+      "type": "registry"
+    }
+  },
+
+  // AIエージェントは右側
+  "agent": {
+    "default_profile": "ask",
+    "dock": "right",
+    "commit_message_instructions": "Generate exactly one concise English Git commit subject. A type prefix is mandatory. Default format: <type>: <summary>. Choose the type from the change: docs for documentation/specification/reference changes, including spec.json and generated spec.html when no runtime behavior is changed; feat for new functionality or infrastructure resources; fix for bugs; refactor for behavior-preserving restructuring; perf for performance; chore for maintenance; test for tests; style for formatting. Use lowercase type, colon, one space, then a summary starting with a lowercase imperative verb. Prefer no scope unless repository rules require one. Summarize the overall change, preferably within 72 characters, without a final period. Do not invent issue numbers. Follow explicit repository-specific format and prefix rules over these defaults. Output only the commit subject, without explanation, analysis, headings, bullets, or Markdown fences."
+  },
+
+  // 未承認のAIサービスへのコード送信を避ける
+  // Zed独自のAI編集予測は無効化
+  "edit_predictions": {
+    "provider": "none"
+  },
+
+  // ========================================
+  // キーバインド
+  // ========================================
+  "base_keymap": "JetBrains",
+
+  // ========================================
+  // 外観
+  // ========================================
+  "ui_font_size": 16,
+  "buffer_font_size": 15,
+
+  // JetBrains Themesを自動インストール
+  "auto_install_extensions": {
+    "jetbrains-themes": true
+  },
+
+  // 常時ダークモード
+  "theme": "JetBrains Islands Dark",
+
+  // テーマごとの配色調整
+  "theme_overrides": {
+    "One Dark Pro": {
+      "syntax": {
+        "variable": {
+          "color": "#abb2bf"
+        },
+        "property": {
+          "color": "#abb2bf"
+        },
+        "tag": {
+          "color": "#4caf50"
+        }
+      }
+    },
+
+    // IntelliJ Islands Darkを基準に配色調整（React / TypeScript）
+    "JetBrains Islands Dark": {
+      // スペース・タブの可視化記号を明るめのグレーにする
+      "editor.invisible": "#8A919B",
+      // 検索ヒットを濃い黄色系、現在のヒットをオレンジ系で強調
+      "search.match_background": "#5B4B1F",
+      "search.active_match_background": "#7A431C",
+      "editor.indent_guide": "#454951",
+      "editor.indent_guide_active": "#77808F",
+      "syntax": {
+        "tag.jsx": {
+          "color": "#d5b778"
+        },
+        "tag.component": {
+          "color": "#2fbaa3",
+          "font_style": "normal"
+        },
+        "tag.component.jsx": {
+          "color": "#2fbaa3",
+          "font_style": "normal"
+        },
+        "attribute": {
+          "color": "#bcbec4"
+        },
+        "attribute.jsx": {
+          "color": "#bcbec4"
+        },
+        "punctuation.bracket.jsx": {
+          "color": "#d5b778"
+        },
+        "punctuation": {
+          "color": "#bcbec4"
+        },
+        "punctuation.special": {
+          "color": "#bcbec4"
+        },
+        "embedded": {
+          "color": "#bcbec4"
+        },
+        "type": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "type.definition": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "type.class": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "type.interface": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "type.enum": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "enum": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "type.enum.member": {
+          "color": "#c77dbb",
+          "font_style": "normal"
+        },
+        "type.parameter": {
+          "color": "#507874",
+          "font_style": "normal"
+        },
+        "type.parameter.definition": {
+          "color": "#507874",
+          "font_style": "normal"
+        },
+        "variable.parameter": {
+          "color": "#bcbec4",
+          "font_style": "normal"
+        },
+        "variable.builtin": {
+          "color": "#c77dba",
+          "font_style": "italic"
+        },
+        "variable.special": {
+          "color": "#cf8e6d",
+          "font_style": "normal"
+        },
+        "constant.builtin": {
+          "color": "#cf8e6d",
+          "font_style": "normal"
+        },
+        "constructor": {
+          "color": "#56a8f5",
+          "font_style": "normal"
+        },
+        "string.regex": {
+          "color": "#42c3d4"
+        },
+        "comment.documentation": {
+          "color": "#5f826b",
+          "font_style": "italic"
+        }
+      }
+    }
+  },
+
+  // リポジトリごとに開き、macOSのウィンドウタブで切り替える
+  "use_system_window_tabs": true,
+  "default_open_behavior": "new_window",
+  "cli_default_open_behavior": "new_window",
+
+  // ========================================
+  // ファイルツリー（左側）
+  // ========================================
+  "project_panel": {
+    "dock": "left",
+    "default_width": 280,
+    "hide_hidden": false,
+    "hide_gitignore": false
+  },
+
+  // .gitを含むドット項目を表示（ドット以外の既定除外は維持）
+  "file_scan_exclusions": ["**/CVS", "**/Thumbs.db"],
+
+  // ========================================
+  // Gitパネル（左側）
+  // ========================================
+  "git_panel": {
+    "dock": "left",
+    "tree_view": true
+  },
+
+  // 変更箇所のマーカーと、現在行の変更者・日時
+  "git": {
+    "git_gutter": "tracked_files",
+    "inline_blame": {
+      "enabled": true,
+      "delay_ms": 500
+    }
+  },
+
+  // 変更マーカーを見つけやすい幅にする
+  // インデントの深さを縦線で表示し、現在の階層を太めに強調
+  "indent_guides": {
+    "enabled": true,
+    "line_width": 1,
+    "active_line_width": 2,
+    "coloring": "fixed",
+    "background_coloring": "disabled"
+  },
+
+  "gutter": {
+    "line_numbers": true,
+    "git_gutter_width": {
+      "custom": 8
+    }
+  },
+
+  // ========================================
+  // ターミナル（下部）
+  // ========================================
+  "terminal": {
+    "dock": "bottom"
+  },
+
+  // ========================================
+  // コード編集
+  // ========================================
+
+  // 関数の引数情報は必要なときだけ手動表示
+  "auto_signature_help": false,
+  "show_signature_help_after_edits": false,
+
+  // マウスを0.7秒乗せたら型・関数説明を表示
+  "hover_popover_enabled": true,
+  "hover_popover_delay": 700,
+
+  // コード中の型情報・引数名などは非表示
+  "inlay_hints": {
+    "enabled": false
+  },
+
+  // エラー・警告の説明をコードの右側に表示
+  "diagnostics": {
+    "inline": {
+      "enabled": true,
+      "max_severity": "warning"
+    }
+  },
+
+  // ファイルタブにもエラー・警告を表示
+  "tabs": {
+    "file_icons": true,
+    "show_diagnostics": "all"
+  },
+
+  // Biomeは設定ファイルがあるプロジェクトだけで有効化
+  "lsp": {
+    "biome": {
+      "settings": {
+        "require_config_file": true
+      }
+    }
+  },
+
+  // TypeScript/TSXは言語サーバーの型情報も使って色分け
+  "languages": {
+    "JSON": {
+      "format_on_save": "on"
+    },
+    "TypeScript": {
+      "semantic_tokens": "combined"
+    },
+    "TSX": {
+      "semantic_tokens": "combined"
+    }
+  },
+
+  // Markdownはプレビューで開く
+  "markdown_preview": {
+    "open_markdown_files_in_preview": true
+  },
+
+  // ========================================
+  // プライバシー
+  // ========================================
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false
+  },
+
+  // 下部に現在のファイルの相対パスを表示（ホバーで絶対パス）
+  "status_bar": {
+    "show_active_file": true
+  },
+
+  // 空白文字を常時表示（スペースは中点、タブは矢印）
+  "show_whitespaces": "all",
+  "whitespace_map": {
+    "space": "·",
+    "tab": "→"
+  }
+}

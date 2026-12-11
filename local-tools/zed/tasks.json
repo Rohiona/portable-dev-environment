@@ -1,0 +1,63 @@
+// どの環境でも動くように、スクリプトは sh -c の中で $HOME から指す。
+// node は PATH にあるもの（mise などで入れたもの）を使う。
+[
+  {
+    "label": "HTML: Chromeでプレビュー",
+    "command": "sh",
+    "args": [
+      "-c",
+      "exec node \"$HOME/.config/zed/html-preview/preview.cjs\" \"$1\" \"$2\"",
+      "sh",
+      "$ZED_FILE",
+      "${ZED_WORKTREE_ROOT:.}"
+    ],
+    "cwd": "$ZED_DIRNAME",
+    "save": "current",
+    "reveal": "never",
+    "hide": "on_success",
+    "show_summary": false,
+    "show_command": false
+  },
+  {
+    "label": "HTML: プレビューを停止",
+    "command": "sh",
+    "args": [
+      "-c",
+      "exec node \"$HOME/.config/zed/html-preview/preview.cjs\" --stop-all"
+    ],
+    "reveal": "never",
+    "hide": "on_success",
+    "show_summary": false,
+    "show_command": false
+  },
+  {
+    "label": "AI: 絶対パスと行範囲をコピー",
+    "command": "sh",
+    "args": [
+      "-c",
+      "exec /usr/bin/python3 \"$HOME/.config/zed/workflow-tools/copy_context.py\""
+    ],
+    "save": "none",
+    "reveal": "never",
+    "hide": "on_success",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "show_summary": true,
+    "show_command": false
+  },
+  {
+    "label": "AI: 選択コードと参照をコピー",
+    "command": "sh",
+    "args": [
+      "-c",
+      "exec /usr/bin/python3 \"$HOME/.config/zed/workflow-tools/copy_context.py\" --with-code"
+    ],
+    "save": "none",
+    "reveal": "never",
+    "hide": "on_success",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "show_summary": true,
+    "show_command": false
+  }
+]

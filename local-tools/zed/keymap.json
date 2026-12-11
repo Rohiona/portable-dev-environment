@@ -1,0 +1,116 @@
+[
+  // Markdownのプレビューとソースを切り替える（クリップボードアプリとの競合回避）
+  {
+    "context": "Editor && extension == md",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-shift-v": null,
+      "cmd-alt-v": "markdown::OpenPreview"
+    }
+  },
+  {
+    "context": "MarkdownPreview",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-shift-v": null,
+      "cmd-alt-v": "markdown::CloseAndReturnToEditor"
+    }
+  },
+  {
+    "context": "Editor && (extension == html || extension == htm)",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-alt-v": [
+        "task::Spawn",
+        {
+          "task_name": "HTML: Chromeでプレビュー"
+        }
+      ]
+    }
+  },
+  {
+    "context": "Workspace",
+    "bindings": {
+      "cmd-n": "workspace::NewFile"
+    }
+  },
+  // AIに渡すファイルのパスと、カーソル行・選択範囲付きの参照をコピー
+  {
+    "context": "Editor && mode == full",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-alt-c": "workspace::CopyPath",
+      "cmd-alt-shift-c": "editor::CopyFileLocation",
+      "cmd-alt-shift-v": "git::OpenFileDiff"
+    }
+  },
+  // 差分内のカーソル位置から元のファイルを開く
+  {
+    "context": "GitDiff > Editor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-alt-v": "editor::OpenExcerpts"
+    }
+  },
+  // 通常編集タブで、絶対パスと行範囲・選択コードをコピー
+  {
+    "context": "Editor && mode == full && !multibuffer",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-alt-shift-c": [
+        "workspace::SendKeystrokes",
+        "f13 f14"
+      ],
+      "ctrl-cmd-alt-c": [
+        "workspace::SendKeystrokes",
+        "f13 f15"
+      ],
+      "f13": "editor::CopyFileLocation",
+      "f14": [
+        "task::Spawn",
+        {
+          "task_name": "AI: 絶対パスと行範囲をコピー"
+        }
+      ],
+      "f15": [
+        "task::Spawn",
+        {
+          "task_name": "AI: 選択コードと参照をコピー"
+        }
+      ]
+    }
+  },
+  // ProjectDiffと単一ファイル差分の両方で使用
+  {
+    "context": "Editor && mode == full && multibuffer && diffs_expanded",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-alt-v": "editor::OpenExcerpts",
+      "cmd-alt-down": "editor::GoToHunk",
+      "cmd-alt-up": "editor::GoToPreviousHunk"
+    }
+  },
+  // コミット入力欄でOption+Tab：既存メッセージを消してから生成
+  {
+    "context": "CommitEditor > Editor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "alt-tab": [
+        "workspace::SendKeystrokes",
+        "cmd-a backspace f16"
+      ],
+      "f16": "git::GenerateCommitMessage"
+    }
+  },
+  {
+    "context": "GitCommit > Editor && mode == auto_height",
+    "use_key_equivalents": true,
+    "bindings": {
+      "alt-tab": [
+        "workspace::SendKeystrokes",
+        "cmd-a backspace f16"
+      ],
+      "f16": "git::GenerateCommitMessage"
+    }
+  }
+]

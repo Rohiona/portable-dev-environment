@@ -21,7 +21,7 @@ description: git のワークツリーを作る・片付けるときの置き場
   - Claude Code のデスクトップアプリは、2026-11-12 から置き場所の設定を `~/Projects/.worktrees` にした。アプリはセッション名でフォルダを作り、ブランチは `claude/<セッション名>` になるので、フォルダ名とブランチ名がずれることがある。
   - ずれていたら、`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>` に配置し直す（下の「まとめて整理する」）。設定を変える前にできた `<リポジトリ>/.claude/worktrees/` のものも同じ。
   - ただし、そのワークツリーを使っているセッションが動いている間は動かさない。セッションの作業フォルダが消えて、作業が続けられなくなる。Claude Code では `list_sessions` で、そのフォルダのセッションが動いていない（idle・done・アーカイブ済み）ことを確かめてから動かす。確かめられないときは、ユーザーに聞く。
-- このスキルの正本は development-skills の `skills/worktree`。`~/.claude/skills/worktree` と、Codex が読む `~/.agents/skills/worktree` は、そこへのシンボリックリンク。直すときは正本を直す。
+- このスキルの正本は portable-dev-environment の `skills/worktree`。`~/.claude/skills/worktree` と、Codex が読む `~/.agents/skills/worktree` は、そこへのシンボリックリンク。直すときは正本を直す。
 
 ## 作る
 
