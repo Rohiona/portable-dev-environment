@@ -6,12 +6,12 @@ Directly accesses claude-mem's SQLite + ChromaDB databases.
 No MCP server required - runs as a standalone CLI via uv.
 
 Usage:
-    uv run --with chromadb python3 memory_tool.py save --title "..." --text "..." [--type discovery] [--project myproject]
-    uv run --with chromadb python3 memory_tool.py search "query" [--limit 10] [--project myproject]
-    uv run --with chromadb python3 memory_tool.py recent [--limit 10] [--project myproject]
-    uv run --with chromadb python3 memory_tool.py stats [--project myproject]
-    uv run --with chromadb python3 memory_tool.py deprecate --old 15,25,26 --new 1741
-    uv run --with chromadb python3 memory_tool.py save --title "..." --text "..." --replaces 15,25,26
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py save --title "..." --text "..." [--type discovery] [--project myproject]
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py search "query" [--limit 10] [--project myproject]
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py recent [--limit 10] [--project myproject]
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py stats [--project myproject]
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py deprecate --old 15,25,26 --new 1741
+    uv run --with chromadb --with 'tokenizers<1' python3 memory_tool.py save --title "..." --text "..." --replaces 15,25,26
 """
 
 import argparse

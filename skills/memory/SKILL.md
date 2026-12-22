@@ -12,7 +12,9 @@ Claude / Codex の両方で、同じ CLI と同じ保存先（claude-mem: SQLite
 
 このスキルで **使う** のはこの CLI のみ:
 
-- `~/.claude/skills/memory/scripts/memory_tool.py`（`uv run --with chromadb python3 "$TOOL" ...`）
+- `~/.claude/skills/memory/scripts/memory_tool.py`（`uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" ...`）
+
+`tokenizers<1` は外さない。tokenizers 1.0 では chromadb（1.5.9 で確認）の埋め込みが `enable_truncation` の不在で落ち、save は SQLite にだけ書いて ChromaDB に索引を作れず、search は毎回失敗する（2026-12-17）。chromadb が tokenizers 1.0 に対応したら外してよい。
 
 次の Serena MCP ツール群は **このスキルでは使わない**:
 
@@ -31,10 +33,10 @@ Claude / Codex の両方で、同じ CLI と同じ保存先（claude-mem: SQLite
 TOOL=~/.claude/skills/memory/scripts/memory_tool.py
 
 # セマンティック検索（--project で現在のプロジェクトに絞るのが既定）
-uv run --with chromadb python3 "$TOOL" search "検索クエリ" --limit 10 --project myproject
+uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" search "検索クエリ" --limit 10 --project myproject
 
 # 記憶を保存（facts を渡すと検索ヒット率が上がる）
-uv run --with chromadb python3 "$TOOL" save \
+uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" save \
   --title "タイトル" \
   --text "記憶する内容" \
   --facts '["事実1", "事実2", "事実3"]' \
@@ -42,13 +44,13 @@ uv run --with chromadb python3 "$TOOL" save \
   --project myproject
 
 # 直近の記憶（保存直後の想起や、search が弱いときのフォールバックで使う）
-uv run --with chromadb python3 "$TOOL" recent --limit 20 --project myproject
+uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" recent --limit 20 --project myproject
 
 # 統計
-uv run --with chromadb python3 "$TOOL" stats --project myproject
+uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" stats --project myproject
 
 # 詳細表示（id 指定で本文を取得）
-uv run --with chromadb python3 "$TOOL" detail 1234
+uv run --with chromadb --with 'tokenizers<1' python3 "$TOOL" detail 1234
 ```
 
 ## 使い方
