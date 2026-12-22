@@ -14,6 +14,7 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 | `skills/readme-scope` | README に何を書き、何を書かないかを決める | `~/.claude/skills/` |
 | `skills/tsutaeru` | 日本語の文章を、伝わる順に組み立ててから、意味を変えずに自然な言い回しへ整える | `~/.claude/skills/` |
 | `skills/worktree` | git のワークツリーの置き場所（`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>`）と、作り方・片付け方 | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
+| `hooks/block-env-read.py` | `.env` の中身を出す操作（Read、`cat`・`rg` など）を止める hook。`.env.example` や、中身を出さない操作は通す | `~/.claude/hooks/` |
 | `hooks/check-worktree-path.py` | `git worktree add` / `move` の作り先が worktree スキルの決まりと違えば、正しいパスを示して止める hook | `~/.claude/hooks/` |
 | `hooks/japanese-reply-reminder.py` | 送信のたびに「日本語で、結論から、短く、主語を書いて返答する」という指示を足す hook | `~/.claude/hooks/` |
 | `local-tools/shell/*.zsh` | zsh の設定（シェルの基本・git の短縮・プロンプト・peco）。まとまりごとに選んで `~/.zshrc` から読み込む | `~/.zshrc` から `source` |
@@ -29,7 +30,7 @@ clone したら、Claude Code に「portable-dev-environment の SETUP.md の手
 
 - 入れると決めたスキルと hook を、`~/.claude` の下へリンクする。
 - `~/.claude/settings.json` に hook を配線し、statusLine（画面の下の表示）を足す。
-- `~/.claude/CLAUDE.md` に、返答の書き方と差分の URL の節を足す。
+- `~/.claude/CLAUDE.md` に、検索のルール・返答の書き方・差分の URL の節を足す。
 - `~/.config/zed` を、リポジトリの Zed の設定へのリンクにする。
 - `~/.zshrc` から、選んだ zsh の設定を読み込む。peco などの前提のツールは、Homebrew から入れる。
 - 前提のツールがそろっているかを確かめる。
@@ -40,7 +41,8 @@ clone したら、Claude Code に「portable-dev-environment の SETUP.md の手
 
 | ツール | 使うもの | ないとき |
 |---|---|---|
-| Python 3（`python3`） | 2 つの hook、worktree の `status.py` | hook が動かない |
+| Python 3（`python3`） | 3 つの hook、worktree の `status.py` | hook が動かない |
+| ripgrep（`rg`） | CLAUDE.md の「文字列の検索は rg を使う」の節 | 検索が動かない |
 | `uv` | memory（chromadb を uv 経由で動かす） | memory スキルが動かない |
 | Node.js（`node`） | local-diff | local-diff スキルが動かない |
 | Codex CLI（`codex`） | codex | codex スキルが動かない |

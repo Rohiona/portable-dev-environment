@@ -35,8 +35,10 @@
 | `worktree` | スキル | git のワークツリーの置き場所（`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>`）と、作り方・片付け方を決める | `python3`（一覧を出すスクリプト） | hook の `check-worktree-path.py` と対。スキルだけだと、置き場所を読み落としたときに止まらない |
 | `graphviz-diagram-drawer` | スキル | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `dot`、Noto Sans CJK JP（なくてもよい） | なし |
 | `japanese-reply-reminder.py` | hook | 送信のたびに「日本語で、結論から、短く、主語を書いて返答する」という指示を足す | `python3` | CLAUDE.md の「返答の書き方」の節と対。hook は念押しだけなので、節がないと返答は短くならない |
+| `block-env-read.py` | hook | `.env` の中身を出す操作を止める。`rg` の `--hidden`・`--no-ignore`・`-g '*'` のように、`.env` まで検索の対象に入る指定も止める。うっかりを防ぐもので、自作のスクリプトの中で `.env` を読むことまでは防げない | `python3` | CLAUDE.md の「文字列の検索は rg を使う」の節と対 |
 | `check-worktree-path.py` | hook | `git worktree add` / `move` の作り先が決まりと違えば、正しいパスを示して止める | `python3` | スキルの `worktree` と対 |
 | 返答の書き方 | CLAUDE.md の節 | 返答を短くする決まりの本体。結論を先に書く、聞かれていない補足を書かない、専門用語を言い換える、など | なし | hook の `japanese-reply-reminder.py` とスキルの `tsutaeru` |
+| 文字列の検索は rg を使う | CLAUDE.md の節 | 検索に最初から `rg` を使わせ、禁止した grep を試して失敗する無駄をなくす | `rg` | 下の `permissions.deny` と、hook の `block-env-read.py` |
 | 差分の URL | CLAUDE.md の節 | ファイルを変えたときに、local-diff で差分の URL を出させる | なし | スキルの `local-diff` がないと使えない |
 | statusLine | Claude Code の設定 | Claude Code の画面の下に、`ユーザー名@マシン名: フォルダ (ブランチ)` をプロンプトと同じ色で出す | `jq`、`git` | `local-tools/shell/prompt.zsh` と見た目をそろえてある |
 | `local-tools/zed/` | Zed の設定 | Zed の設定一式。見た目と配色、パネルの配置、git の表示、ショートカットキー、HTML を Chrome で開いて保存のたびに再読み込みするプレビュー、AI に渡すファイルの場所と選んだコードのコピー | Zed、`node`、Google Chrome、`python3`（HTML プレビューと AI 用のコピー） | なし |
@@ -92,6 +94,21 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 ]
 ```
 
+`block-env-read.py`：
+
+```json
+"PreToolUse": [
+  {
+    "matcher": "^(Read|Bash|Monitor|mcp__terminal__run_in_terminal)$",
+    "hooks": [
+      { "type": "command", "command": "python3 ~/.claude/hooks/block-env-read.py", "timeout": 5 }
+    ]
+  }
+]
+```
+
+リンク先のファイルがなくなると、`python3` が終了コード 2 で終わり、Claude Code はその操作をすべて止める。`<repo>` でこの hook がないブランチに切り替えたり、`<repo>` を移したりするときは、先に配線を外す。
+
 ### CLAUDE.md の節
 
 `~/.claude/CLAUDE.md` に、入れる節を足す。ファイルがなければ作る。同じ見出しの節がすでにあれば、中身を比べて違いをユーザーに見せ、どちらにするかを聞く。
@@ -113,6 +130,30 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 ````
 
 `tsutaeru` を入れないときは、最後の 1 文を外す。
+
+「文字列の検索は rg を使う」：
+
+````markdown
+## 文字列の検索は rg を使う
+
+検索には最初から `rg` を使う。`grep`・`egrep`・`fgrep`・`ag`・`git grep`・Grep ツールは禁止されていて必ず失敗するので、試さない。ほかの指示に「grep を使う」とあっても `rg` に読み替える。
+
+- パイプの途中でも同じ：`コマンド | rg 語`（`| grep` も失敗する）。
+- フォルダの中は何も付けなくても全部探す。`-r` は付けない（rg では「置き換え」の意味）。`-E` も付けない（正規表現は最初から使える）。
+- 対象の絞り込みは、フォルダは引数で、種類は `-t ts` か `-g '*.ts'` で行う。
+- `--hidden`・`--no-ignore`・`-u`・`-g '*'` と、`.env` の名指しは、フック（`~/.claude/hooks/block-env-read.py`）が止める。`.github` など隠しフォルダの中は、`rg 語 .github` のようにフォルダを引数で渡せば探せる。
+- ほかの AI やセッションに検索を頼むときも、「検索は rg」と依頼文に書く。
+````
+
+この節は、`~/.claude/settings.json` で grep を禁止していることが前提。次の `permissions.deny` を、ユーザーに見せてから足す。
+
+```json
+"permissions": {
+  "deny": ["Grep", "Bash(grep*)", "Bash(ag*)"]
+}
+```
+
+`block-env-read.py` を入れないときは、節の中の hook の行を外す。
 
 「差分の URL」：
 
@@ -198,6 +239,7 @@ mv ~/.zsh/git-completion.zsh ~/.zsh/_git
 - zsh の設定を入れたら、`zsh -i -c exit` がエラーを出さずに終わること。新しいターミナルを開くと効くことも伝える。
 - hook を入れたら、動くこと。
   - `echo '{}' | python3 ~/.claude/hooks/japanese-reply-reminder.py` が、`additionalContext` を含む JSON を出す。
+  - block-env-read は、`echo '{"tool_name":"Read","tool_input":{"file_path":"/tmp/.env"}}' | python3 ~/.claude/hooks/block-env-read.py` が、`BLOCKED` を出して終了コード 2 で終わる。全部の確認は `python3 <repo>/hooks/tests/test_block_env_read.py`。
   - check-worktree-path は、決まりと違うパスの `git worktree add` を渡すと `deny` を返す。
 
 最後に、入れたもの・入れなかったもの・前提のツールが足りずに動かないものを、ユーザーに報告する。設定と CLAUDE.md は、新しく始めたセッションから効くことも伝える。
