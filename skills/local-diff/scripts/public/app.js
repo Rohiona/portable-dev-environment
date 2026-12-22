@@ -8,6 +8,7 @@ import { refreshState, render } from './js/render.js';
 import { markActive, scrollToFile, topSection } from './js/scroll.js';
 import { $, S, esc, filesEl, isViewed, main, prefs, pruneViewed, savePrefs, sections, setViewed, store, treeEl } from './js/state.js';
 import { loadHighlighter } from './js/syntax.js';
+import { toast } from './js/toast.js';
 import { matchesFilter, renderTree, treeOrder } from './js/tree.js';
 
 // ---------------------------------------------------------------- 明暗
@@ -101,10 +102,13 @@ $('#btn-refresh').addEventListener('click', () => load(false, true));
 onCommitted(() => load(false));
 
 filesEl.addEventListener('click', (e) => {
-  // 行番号と、見出しの「Zed で開く」。どちらも、リポジトリのフォルダごと Zed で開いてからその行を表示する。
+  // 行番号は、押すと「パス:行」をコピーする。⌘（Ctrl）を押しながらだと、見出しの「Zed で開く」と同じく、
+  // リポジトリのフォルダごと Zed で開いてからその行を表示する。
   const num = e.target.closest('td.num.go');
   if (num) {
-    openInEditor(num.closest('.file')._file, num.dataset.n);
+    const f = num.closest('.file')._file;
+    if (e.metaKey || e.ctrlKey) openInEditor(f, num.dataset.n);
+    else copyLineRef(num, `${f.path}:${num.dataset.n}`);
     return;
   }
   const src = e.target.closest('a.src');
@@ -139,6 +143,43 @@ filesEl.addEventListener('click', (e) => {
     renderBody(sec);
   }
 });
+// 「src/foo.ts:42」の形でクリップボードに入れ、押した行番号を一瞬光らせる。
+async function copyLineRef(cell, ref) {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(ref);
+    ok = true;
+  } catch {
+    // クリップボードへの書き込みを許していないブラウザ（埋め込みのブラウザなど）では、選択してコピーする昔の方法を使う。
+    ok = copyBySelection(ref);
+  }
+  if (!ok) {
+    toast(`クリップボードに書き込めませんでした: ${ref}`, 5000);
+    return;
+  }
+  toast(`コピーしました: ${ref}`, 2000);
+  cell.classList.remove('copied');
+  void cell.offsetWidth; // アニメーションをやり直すために一度レイアウトを確定させる
+  cell.classList.add('copied');
+}
+
+function copyBySelection(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
 filesEl.addEventListener('change', (e) => {
   if (e.target.dataset.act !== 'viewed') return;
   const sec = e.target.closest('.file');

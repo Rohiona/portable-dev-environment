@@ -21,6 +21,7 @@ export function renderCompare() {
     el.innerHTML = `<span class="ref">最後のコミット${d.head ? ` ${esc(d.head)}` : ''}</span><span>←</span><span class="ref">${to}</span>`;
   }
   $('#repo-name').textContent = d.repo;
+  $('#repo-name').title = d.root; // ワークツリーのときに、どのフォルダを見ているか分かるように
   document.title = `${d.repo} の差分`;
   for (const b of $('#mode').children) b.classList.toggle('on', b.dataset.mode === d.mode);
   for (const b of $('#view').children) b.classList.toggle('on', b.dataset.view === prefs.view);

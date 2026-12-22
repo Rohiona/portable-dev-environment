@@ -30,7 +30,8 @@ describe('差分を読む', () => {
     const r = await get(srv, '/api/refs');
     assert.equal(r.status, 200);
     assert.equal(r.json.root, repo.dir);
-    assert.equal(r.json.repo, 'work');
+    // フォルダの名前（work）ではなく、origin の URL の末尾（origin.git → origin）を名前にする。
+    assert.equal(r.json.repo, 'origin');
     assert.equal(r.json.defaultBase, 'origin/main');
     assert.deepEqual(r.json.branches.sort(), ['main', 'origin/main']);
   });

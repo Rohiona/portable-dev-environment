@@ -413,9 +413,11 @@ table.diff td.num {
 }
 /* 行番号は擬似要素で描く。コードを選んでコピーしたときに番号が混ざらない。 */
 table.diff td.num::before { content: attr(data-n); }
-/* 変更後の側の行番号は、押すとエディタでその行を開く。 */
-table.diff td.num.go { cursor: pointer; }
+/* 変更後の側の行番号は、押すと「パス:行」をコピーする（⌘ + クリックでエディタで開く）。 */
+table.diff td.num.go { cursor: copy; }
 table.diff td.num.go:hover { color: var(--accent); text-decoration: underline; }
+table.diff td.num.go.copied { animation: copied 0.8s ease-out; }
+@keyframes copied { from { background: var(--accent); color: #fff; } }
 table.diff td.code {
   position: relative;
   padding: 0 8px 0 22px;

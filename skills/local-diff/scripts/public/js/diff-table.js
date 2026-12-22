@@ -12,11 +12,12 @@ function lineHtml(l, hi, li) {
   return `<span class="tx" data-k="${hi}:${li}">${inner}</span>${l.noeol ? '<span class="noeol"></span>' : ''}`;
 }
 
-// 変更後の側の行番号。押すと、リポジトリのフォルダごとエディタで開いて、その行を表示する。
+// 変更後の側の行番号。押すと「パス:行」をクリップボードに入れる。⌘（Ctrl）を押しながらだと、
+// リポジトリのフォルダごとエディタで開いて、その行を表示する。
 // 変更前の側の番号は、今のファイルの行とは対応しないので押せるようにしない。
 function newNumCell(cls, l) {
   if (l.n == null) return `<td class="num${cls}" data-n=""></td>`;
-  return `<td class="num go${cls}" data-n="${l.n}" title="${EDITOR_NAME} でこの行を開く"></td>`;
+  return `<td class="num go${cls}" data-n="${l.n}" title="クリックで「パス:${l.n}」をコピー／⌘ + クリックで ${EDITOR_NAME} で開く"></td>`;
 }
 
 export function unifiedHtml(f) {

@@ -16,9 +16,36 @@ export function findRoot(dir) {
   }
 }
 
+// 画面に出すリポジトリの名前（my-app など）。
+// フォルダの名前はワークツリーだとブランチ名になるので、まず origin の URL の末尾を使う。
+// origin がなければ、本体の .git が入っているフォルダの名前（ワークツリーでも元のリポジトリの名前）を使う。
+export function repoNameOf(root) {
+  const run = (argv) => {
+    try {
+      return execFileSync('git', ['-C', root, ...argv], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      return '';
+    }
+  };
+  // 「git@github.com:org/my-app.git」「https://github.com/org/my-app」「/path/to/my-app.git」のどれからでも my-app を取る。
+  const fromUrl = run(['remote', 'get-url', 'origin'])
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
+    .split(/[/:]/)
+    .pop();
+  if (fromUrl) return fromUrl;
+  const common = run(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (common) {
+    const b = path.basename(common);
+    return b === '.git' ? path.basename(path.dirname(common)) : b.replace(/\.git$/, '');
+  }
+  return path.basename(root);
+}
+
 // root: リポジトリのいちばん上のフォルダ。
 // preferredBase: 起動時に --base で指定された比較元。なければ origin の既定ブランチを探す。
 export function openRepo(root, { preferredBase = null } = {}) {
+  const name = repoNameOf(root);
   // シェルを通さずに git を実行する。利用者の git 設定で出力の形が変わらないよう、
   // パスの 8 進エスケープ（日本語のファイル名が読めなくなる）は切っておく。
   // literal: パスを書かれたとおりの文字列として扱う（「*」や「[」を含むファイル名を、パターンと解釈させない）。
@@ -94,7 +121,7 @@ export function openRepo(root, { preferredBase = null } = {}) {
     const branches = out.split('\n').filter((b) => b && !b.endsWith('/HEAD'));
     return {
       root,
-      repo: path.basename(root),
+      repo: name,
       defaultBase: await detectDefaultBase(),
       branches,
       pid: process.pid, // --stop が止める相手を知るために返す
@@ -104,7 +131,7 @@ export function openRepo(root, { preferredBase = null } = {}) {
   return {
     root,
     realRoot: realpathSync(root), // シンボリックリンクをたどった後の場所。リポジトリの外に出るパスの判定に使う
-    name: path.basename(root),
+    name,
     git,
     resolveCommit,
     detectDefaultBase,
