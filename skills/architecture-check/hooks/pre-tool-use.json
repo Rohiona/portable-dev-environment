@@ -1,0 +1,5 @@
+{
+  "type": "command",
+  "command": "guard=\"$HOME/.config/architecture-check-git/protect.py\"; if [ -f \"$guard\" ] && [ -r \"$guard\" ]; then exec /usr/bin/python3 -I -B \"$guard\"; else printf '%s\\n' '{\"systemMessage\":\"アーキテクチャ検査の保護フックが見つかりません。登録先を確認してください。\"}'; fi",
+  "timeout": 5
+}

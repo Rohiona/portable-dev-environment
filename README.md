@@ -6,6 +6,7 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 
 | フォルダ | 中身 | 展開先 |
 |---|---|---|
+| `skills/architecture-check` | TypeScript・JavaScript の依存方向・配置・責務を検査し、ベースラインや Git の分岐点から増えた違反を報告する | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `skills/codex` | Codex CLI にコード生成・編集・レビューを任せるスキル | `~/.claude/skills/` |
 | `skills/graphviz-diagram-drawer` | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `~/.claude/skills/` |
 | `skills/local-diff` | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出すスキル | `~/.claude/skills/` |
@@ -41,10 +42,10 @@ clone したら、Claude Code に「portable-dev-environment の SETUP.md の手
 
 | ツール | 使うもの | ないとき |
 |---|---|---|
-| Python 3（`python3`） | 3 つの hook、worktree の `status.py` | hook が動かない |
+| Python 3（`python3`） | 3 つの hook、worktree の `status.py`、architecture-check（3.10 以上） | 対象のスクリプトが動かない |
 | ripgrep（`rg`） | CLAUDE.md の「文字列の検索は rg を使う」の節 | 検索が動かない |
 | `uv` | memory（chromadb を uv 経由で動かす） | memory スキルが動かない |
-| Node.js（`node`） | local-diff | local-diff スキルが動かない |
+| Node.js（`node`） | local-diff、architecture-check（22.5 以上、初回は npm も使用） | 対象のスキルが動かない |
 | Codex CLI（`codex`） | codex | codex スキルが動かない |
 | Graphviz（`dot`）、Noto Sans CJK JP（なくてもよい） | graphviz-diagram-drawer | 図を SVG にできない。フォントだけないときは、ほかの日本語フォントで描かれ、配置が少しずれることがある |
 | Homebrew、`peco`、coreutils（`tac`） | `local-tools/shell/peco.zsh` | peco での選択が動かない |

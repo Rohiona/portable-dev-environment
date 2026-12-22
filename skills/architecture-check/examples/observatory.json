@@ -1,0 +1,49 @@
+{
+  "source": "src",
+  "layers": {
+    "core": ["core"],
+    "app/actions": ["core", "app/tasks", "app/contracts"],
+    "app/tasks": ["core", "app/contracts"],
+    "app/contracts": ["core", "app/contracts"],
+    "views": ["core", "app/actions", "app/tasks", "app/contracts", "views"],
+    "adapters": ["core", "app/contracts", "adapters"],
+    "boot": ["core", "app/actions", "app/tasks", "app/contracts", "views", "adapters", "boot"]
+  },
+  "groups": [
+    {
+      "layers": ["app/actions", "app/tasks", "app/contracts"],
+      "shared": ["app/contracts/platform"]
+    },
+    {
+      "layers": ["core"],
+      "shared": ["core/common"]
+    }
+  ],
+  "noAwaitIn": ["adapters"],
+  "responsibility": {
+    "entry": ["boot"],
+    "ignoreBranches": ["boot/settings.ts"],
+    "clock": ["app/actions"],
+    "portUsers": ["app/actions"],
+    "ports": ["app/contracts"],
+    "domain": ["core"],
+    "infrastructure": ["adapters"],
+    "limits": {
+      "lines": 40,
+      "branches": 8,
+      "nesting": 3,
+      "fileLines": 250,
+      "ports": 3,
+      "domainValues": 3
+    }
+  },
+  "severity": {
+    "complex-function": "warn",
+    "large-file": "warn",
+    "clock-read": "warn",
+    "entry-branch": "warn"
+  },
+  "hints": {
+    "dependency": "公開した型や契約を介して依存してください。"
+  }
+}

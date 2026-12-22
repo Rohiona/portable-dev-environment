@@ -26,6 +26,7 @@
 
 | 名前 | 種類 | 何をするか | 前提のツール | 組み合わせ |
 |---|---|---|---|---|
+| `architecture-check` | スキル | TypeScript・JavaScript の依存・配置・責務を検査し、新しく増えた違反を調べる | Python 3.10 以上、Node.js 22.5 以上、npm、Git | なし |
 | `codex` | スキル | Codex CLI にコード生成・編集・レビューを任せる | `codex` | なし |
 | `local-diff` | スキル | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出す | `node` | CLAUDE.md の「差分の URL」の節を入れると、ファイルを変えるたびに使われる |
 | `memory` | スキル | セッションをまたいで記録し、意味の近さで探す（SQLite + ChromaDB） | `uv`、`python3` | なし |
@@ -60,8 +61,11 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 
 | スキル | Codex 用のリンク先 |
 |---|---|
+| `architecture-check` | `~/.agents/skills/architecture-check` |
 | `worktree` | `~/.agents/skills/worktree` |
 | `pr-adr-comments` | `~/.codex/skills/pr-adr-comments` |
+
+`architecture-check` を選んだら、`<repo>/skills/architecture-check` で `npm ci --ignore-scripts --no-audit --no-fund` と `npm test` を実行する。全ワークツリーで共有する個人設定と基準はリポジトリの外に置く。[登録先の確認と書き込み保護の手順](skills/architecture-check/references/protection.md) に従う。自動で検査する場合は [コミット前と push 前の接続手順](skills/architecture-check/references/git-hooks.md) を参照する。未登録のリポジトリでは `--config` で個人用ファイルを指定できる。
 
 ### hook
 
