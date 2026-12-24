@@ -14,7 +14,7 @@ import sys
 
 from baseline import (
     GitSnapshot, check_generation_request, comparison_commit, confirm_generation, counts, fingerprint,
-    load_baseline, new_findings, profile_folder, read_record, write_baseline,
+    load_baseline, new_findings, profile_folder, read_record, staged_counts, write_baseline,
 )
 from policy import DATABASE_RULES, GROUP_NAME, IGNORED_DIRS, SOURCE_EXTENSIONS, Policy
 from comparison import read_comparison
@@ -360,6 +360,11 @@ def run(root, policy, args):
             snapshot = GitSnapshot(root, policy, None)
             if not original.files and not snapshot.files:
                 raise ValueError("HEAD とステージ済みの内容に検査対象がありません。")
+
+            def inspect_commit(oid):
+                return inspect(root, policy, args, GitSnapshot(root, policy, oid))
+
+            existing = staged_counts(root, commit, existing, inspect_commit)
     elif not args.full and (args.explicit_baseline or uses_baseline):
         existing = load_baseline(baseline, fingerprint(policy, args.include_tests, args.all), shared=args.shared)
 
