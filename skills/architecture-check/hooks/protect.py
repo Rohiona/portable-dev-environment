@@ -5,6 +5,7 @@ This catches direct edits and obvious shell commands. It cannot sandbox arbitrar
 code. Use read-only filesystem rules and lock the registered files separately.
 """
 
+import ast
 from functools import lru_cache
 import json
 import os
@@ -143,6 +144,62 @@ def strip_cat_documents(command):
     return "".join(kept)
 
 
+def python_read_document(command, cwd):
+    """Recover from shell quoting errors only for a single, simple Python read."""
+    header, _, body = command.partition("\n")
+    match = re.fullmatch(r"[ \t]*python3(?:[ \t]+-B)?(?:[ \t]+-)?[ \t]*<<[ \t]*(['\"])(\w+)\1[ \t]*", header)
+    lines = body.removesuffix("\n").split("\n")
+    if not match or lines[-1] != match[2] or match[2] in lines[:-1]:
+        return False
+    # ast.parse(str) ignores the encoding declaration used by Python on stdin.
+    first_lines = re.split(r"\r\n?|\n", body, maxsplit=2)[:2]
+    if any(re.match(r"[ \t\f]*#.*coding[:=]", line) for line in first_lines):
+        return False
+    if any(tag in body for tag in (".git/hooks", ".config/architecture-check", ".local/share/architecture-check")):
+        return False
+    try:
+        statements = ast.parse("\n".join(lines[:-1])).body
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    names = {"json", "re", "pathlib"}
+    attrs = {"read_text", "loads", "dumps", "compile", "search", "match", "findall", "finditer", "group"}
+    for stmt in statements:
+        if isinstance(stmt, ast.Import) and all(
+                a.name in ("json", "re", "pathlib") and not a.asname for a in stmt.names):
+            continue
+        if isinstance(stmt, ast.ImportFrom) and not stmt.level and stmt.module == "pathlib" and all(
+                a.name == "Path" and not a.asname for a in stmt.names):
+            continue
+        if not isinstance(stmt, (ast.Expr, ast.Assign)):
+            return False
+        pending = [stmt.value]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, ast.Constant) and not protected(node.value, cwd):
+                continue
+            if isinstance(node, ast.Name) and node.id in names:
+                continue
+            if not isinstance(node, ast.Call):
+                return False
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in attrs:
+                pending.append(func.value)
+            elif (isinstance(func, ast.Name) and func.id == "Path") or (
+                    isinstance(func, ast.Attribute) and func.attr == "Path"
+                    and isinstance(func.value, ast.Name) and func.value.id == "pathlib"):
+                if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or node.keywords:
+                    return False
+            elif not (isinstance(func, ast.Name) and func.id in ("print", "len", "str")):
+                return False
+            pending.extend(node.args)
+            pending.extend(k.value for k in node.keywords)
+        if isinstance(stmt, ast.Assign):
+            if not all(isinstance(t, ast.Name) for t in stmt.targets):
+                return False
+            names.update(t.id for t in stmt.targets)
+    return True
+
+
 def commands(text):
     """Split simple lists and pipelines without evaluating the command."""
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|<>\n")
@@ -164,6 +221,7 @@ def commands(text):
 def shell_blocked(command, cwd, depth=0):
     if depth > 6 or not isinstance(command, str) or not command.strip():
         return True
+    original = command
     if "<<" in command:
         command = strip_cat_documents(command)
     variables = {}
@@ -172,8 +230,9 @@ def shell_blocked(command, cwd, depth=0):
     except ValueError:
         # Quoting in here-documents may not be shell quoting. Only reject a
         # parse failure when there is evidence of a protected operation.
-        return (protected(".", cwd) or generation(command) or "architecture-check" in command
+        return (protected(".", cwd) or generation(command)
                 or "--no-ver" in command or "core.hookspath" in command.casefold()
+                or ("architecture-check" in command and not python_read_document(original, cwd))
                 or any(protected(word.lstrip("<>"), cwd) for word in command.split()))
     if "xargs" in command and ("architecture-check" in command or ".git/hooks" in command):
         if re.search(r"\bxargs\b.*\b(rm|mv|chmod|chflags|tee)\b", command):
@@ -211,7 +270,11 @@ def shell_blocked(command, cwd, depth=0):
         if name in ("sh", "bash", "zsh", "dash") and len(words) > 2 and words[1].startswith("-") and "c" in words[1]:
             if shell_blocked(words[2], cwd, depth + 1):
                 return True
-        if name in READ_COMMANDS and not any("$(" in w or "\x60" in w for w in words):
+        sed_print = (words[0] in ("sed", "/usr/bin/sed", "/bin/sed") and part == words
+                     and len(words) == 4 and words[1] == "-n"
+                     and re.fullmatch(r"(?:[0-9]+(?:,(?:[0-9]+|\$))?|\$)?p", words[2])
+                     and re.fullmatch(r"[\w~./][\w .~/-]*", words[3]))
+        if (name in READ_COMMANDS or sed_print) and not any("$(" in w or "\x60" in w for w in words):
             # A read in a pipeline doesn't grant permission to its next command.
             if not (name == "rg" and any(w.startswith("--pre") for w in words)):
                 continue
