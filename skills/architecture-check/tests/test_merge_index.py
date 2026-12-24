@@ -144,6 +144,63 @@ class MergeIndexTests(unittest.TestCase):
         self.write(PAGE, ours)
         self.assertEqual(self.findings(("--staged",), 1), [("as-const", ["as-const", PAGE, "SKY_C"], "error")])
 
+    def cross_merge(self, left, right, ours, incoming):
+        # The branches each merged the other's earlier tip independently.
+        a = self.branch("left", left)
+        b = self.branch("right", right)
+        self.stage(ours)
+        head = self.git("commit-tree", self.git("write-tree"), "-p", a, "-p", b, "-m", "left first")
+        self.git("switch", "-qc", "joint", head)
+        self.stage(incoming)
+        tip = self.git("commit-tree", self.git("write-tree"), "-p", b, "-p", a, "-m", "right first")
+        self.git("branch", "incoming", tip)
+        self.assertCountEqual(self.git("merge-base", "--all", "HEAD", tip).splitlines(), [a, b])
+        self.stage(ours)
+        self.git("merge", "--no-commit", "incoming", code=1)
+        self.assertEqual(self.merge_head.read_text().strip(), tip)
+
+    def test_multiple_bases_use_max_per_key(self):
+        # Maxima for the two keys live in different bases. A sum, a minimum or
+        # choosing a single base would all produce incorrect allowances.
+        self.cross_merge(FIRST * 2 + SECOND, FIRST + SECOND * 2,
+                         "// ours\n" + FIRST + SECOND, "// incoming\n" + FIRST * 3 + SECOND * 3)
+        self.stage(FIRST * 2 + SECOND * 2)
+        self.check()
+        self.stage(FIRST * 3 + SECOND * 3)
+        self.check("first", "second")
+
+    def test_multiple_bases_only_new_constant_is_blocked(self):
+        self.write(".local-tools/architecture.json", json.dumps({
+            "source": "src", "severity": {"as-const": "error"}, "scope": {"as-const": "new"}}))
+        a = "const STAR_A = 1;\n"
+        b = "const STAR_B = 2;\n"
+        added = "const STAR_C = 3;\n"
+        local = "const STAR_D = 4;\n"
+        self.cross_merge(a, b, "// ours\n" + a, "// incoming\n" + a + b + added)
+        self.stage(a + added)
+        self.check()
+        self.stage(a + added + local)
+        self.assertEqual(self.findings(("--staged",), 1),
+                         [("as-const", ["as-const", PAGE, "STAR_D"], "error")])
+        # This one was in one base and on the incoming tip but removed on HEAD.
+        self.stage(a + added + b)
+        self.assertEqual(self.findings(("--staged",), 1),
+                         [("as-const", ["as-const", PAGE, "STAR_B"], "error")])
+
+    def test_multiple_bases_still_stop_explicit_base_and_push(self):
+        self.cross_merge("// left\n" + FIRST, SECOND, "// ours\n" + FIRST, "// incoming\n" + SECOND)
+        self.stage(FIRST + SECOND)
+        self.findings(("--base", "incoming"), 2)
+        # Use the same comparison object as the pre-push entry point.
+        sys.path.insert(0, str(CHECK.parent))
+        try:
+            from comparison import Comparison
+        finally:
+            sys.path.pop(0)
+        incoming = self.git("rev-parse", "incoming")
+        with self.assertRaises(ValueError):
+            Comparison(None, "incoming", incoming, {}).fork(self.root, self.git("rev-parse", "HEAD"))
+
     def test_invalid_merge_head_stops_staged_only(self):
         tip = self.branch("topic", SECOND)
         tree = self.git("rev-parse", "HEAD^{tree}")

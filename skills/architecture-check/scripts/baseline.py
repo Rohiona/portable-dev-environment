@@ -81,9 +81,15 @@ def staged_counts(root, head, head_counts, inspect_commit):
         if parent in seen:
             raise ValueError(f"MERGE_HEAD に同じコミットが複数あります。{parent}")
         seen.add(parent)
-        fork = merge_base(root, head, parent, "MERGE_HEAD")
-        # Counter subtraction keeps positive differences per key, before adding to HEAD.
-        existing.update(at(parent) - at(fork))
+        bases = git(root, "merge-base", "--all", head, parent).decode().splitlines()
+        if not bases or any(not COMMIT.fullmatch(base) for base in bases):
+            raise ValueError("MERGE_HEAD との分岐点を取得できません。")
+        # In a criss-cross merge each key may peak at a different common ancestor.
+        # Counter union takes that maximum. Subtraction keeps only positive increments.
+        maxima = Counter()
+        for base in bases:
+            maxima |= at(base)
+        existing.update(at(parent) - maxima)
     return existing
 
 
