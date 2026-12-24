@@ -95,6 +95,41 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(self.rows(), [["db-export", "src/store/repository/example.ts", name]
                                        for name in ("run", "repeat")])
 
+    def test_exports_destructured_caller_sql(self):
+        self.repository_source("""
+            import {sql} from 'kysely';
+            export const run = ({text}: {text: string}) => q.query(db => sql.raw(text).execute(db));
+            export function renamed({text: query}: {text: string}) {
+              const input = query;
+              return q.query(db => sql.raw(input).execute(db));
+            }
+            export const bound = ({text}: {text: string}) =>
+              q.query(db => sql`SELECT * FROM stars WHERE name=${text}`.execute(db));
+            export const fixed = ({text}: {text: string}) => q.query(db => {
+              const text = "SELECT 1";
+              return sql.raw(text).execute(db);
+            });
+        """)
+        self.assertEqual(self.rows(), [["db-export", "src/store/repository/example.ts", name]
+                                       for name in ("run", "renamed")])
+
+    def test_exports_raw_sql_in_template(self):
+        self.repository_source("""
+            import {sql as statement} from 'kysely';
+            export const run = (t: string) => q.query(db => statement`${statement.raw(t)}`.execute(db));
+            export const nested = (t: string) => {
+              const fragment = statement.raw(t);
+              const clause = statement`WHERE ${fragment}`;
+              return conn.execute(statement`SELECT * FROM stars ${clause}`);
+            };
+            export const bound = (id: number) => q.query(db =>
+              statement`SELECT * FROM ${statement.raw("stars")} WHERE id=${id}`.execute(db));
+            export const sorted = (desc: boolean) => q.query(db =>
+              statement`SELECT * FROM stars ORDER BY id ${statement.raw(desc ? "DESC" : "ASC")}`.execute(db));
+        """)
+        self.assertEqual(self.rows(), [["db-export", "src/store/repository/example.ts", name]
+                                       for name in ("run", "nested")])
+
     def test_local_object_client(self):
         self.write("view/route.ts", WRAPPER + """
             const wipe = async ({ db }: { db: any }) => { await db.deleteFrom("stars").execute() }
@@ -182,6 +217,29 @@ class DatabaseTests(unittest.TestCase):
         """)
         self.assertEqual(self.ops(), [["Store.wipe", "DELETE", "stars"]])
 
+    def test_destructuring_assigned_client_from_this(self):
+        self.write("view/route.ts", WRAPPER + """
+            class Store {
+              private db: any;
+              private cache = new Map();
+              static db = new Set();
+              constructor(connection: any) { this.db = connection; }
+              wipe() {
+                const {db, cache} = this;
+                cache.delete("unrelated");
+                return db.deleteFrom("stars").execute();
+              }
+              clear() {
+                const self = this;
+                const {db: session} = self;
+                return session.deleteFrom("moons").execute();
+              }
+              static clear() { const {db} = this; db.delete("unrelated"); }
+            }
+            export const run = () => q.query(db => new Store(db).wipe());
+        """)
+        self.assertEqual(self.ops(), [["Store.wipe", "DELETE", "stars"], ["Store.clear", "DELETE", "moons"]])
+
     def test_dialect_setup_is_not_external_handoff(self):
         self.write("store/kysely/pool.ts", """
             import {Kysely, MysqlDialect as Dialect} from "kysely";
@@ -241,6 +299,23 @@ class DatabaseTests(unittest.TestCase):
         """)
         self.write("store/kysely/index.ts", "export * from './helpers.ts';")
         self.repository_source("export {Band, Exposure} from '../kysely/index.ts';")
+        self.assertEqual(self.rows(), [])
+
+    def test_negative_literal_data_reexport(self):
+        self.write("store/kysely/helpers.ts", """
+            export const range = {x: [-1, 1], y: {low: -0.5}} as const;
+        """)
+        self.write("store/kysely/index.ts", "export * from './helpers.ts';")
+        self.repository_source("export {range} from '../kysely/index.ts';")
+        self.assertEqual(self.rows(), [])
+
+    def test_negative_enum_reexport(self):
+        self.write("store/kysely/helpers.ts", """
+            export const enum Direction { Up = 1, Down = -1 }
+            export enum Shift { Left = -1, Right = 1 }
+        """)
+        self.write("store/kysely/index.ts", "export * from './helpers.ts';")
+        self.repository_source("export {Direction, Shift} from '../kysely/index.ts';")
         self.assertEqual(self.rows(), [])
 
     def test_indirect_error_class_reexport(self):

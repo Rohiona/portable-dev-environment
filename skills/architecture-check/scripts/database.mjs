@@ -140,10 +140,11 @@ function analyze({source, edges, row}, checker, tables, helpers) {
       const parent = decl.parent.parent;
       const name = (decl.propertyName ?? decl.name).text;
       if (clientFields.get(parent)?.has(name)) return 'client';
-      // A parameter can also be destructured after the call, through a local alias.
+      // Destructuring may read a parameter or this through a local alias.
       if (ts.isVariableDeclaration(parent) && parent.initializer && ts.isObjectBindingPattern(decl.parent)) {
         const source = localValue(parent.initializer);
         if (ts.isIdentifier(source) && clientFields.get(declaration(source))?.has(name)) return 'client';
+        if (source.kind === ts.SyntaxKind.ThisKeyword) return localMember(source, name);
       }
       return lookup(binding(parent), name);
     }
@@ -171,13 +172,22 @@ function analyze({source, edges, row}, checker, tables, helpers) {
     if (!fn.parameters.length || !ts.isCallExpression(node)) return false;
     const fromCaller = expr => {
       const value = localValue(expr);
-      return value && ts.isIdentifier(value) && fn.parameters.includes(declaration(value));
+      if (!value || !ts.isIdentifier(value)) return false;
+      let decl = declaration(value);
+      while (decl && ts.isBindingElement(decl)) decl = decl.parent.parent;
+      return fn.parameters.includes(decl);
     };
     const callee = kind(node.expression);
     const first = localValue(node.arguments[0]);
-    // A bound template parameter is data. raw() treats the parameter as SQL.
-    const callerRaw = value => value && ts.isCallExpression(value) && kind(value.expression) === 'raw' &&
-      fromCaller(value.arguments[0]);
+    // Only raw() treats an interpolated value as SQL. Aliased fragments can form cycles.
+    function callerRaw(value, seen = new Set()) {
+      if (!value || seen.has(value)) return false;
+      if (ts.isCallExpression(value) && kind(value.expression) === 'raw' && fromCaller(value.arguments[0])) return true;
+      if (!ts.isTaggedTemplateExpression(value) || kind(value.tag) !== 'sql' ||
+          !ts.isTemplateExpression(value.template)) return false;
+      seen.add(value);
+      return value.template.templateSpans.some(span => callerRaw(localValue(span.expression), seen));
+    }
     if (callee === 'method:execute' || callee === 'method:executeQuery') {
       if (fromCaller(first)) return true;
       if (callerRaw(first)) return true;
@@ -491,6 +501,7 @@ function analyze({source, edges, row}, checker, tables, helpers) {
   const safe = helpers.get('adapter:' + row.path);
   if (safe) {
     const isScalar = node => node && (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand)) ||
       [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind));
     function isLiteralData(expr) {
       const value = unwrap(expr);
