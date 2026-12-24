@@ -30,6 +30,9 @@ def source_files(root: Path, policy: Policy):
     files = []
     for source in policy.sources:
         base = root / source
+        # A component can be absent on a branch created before that component existed.
+        if policy.const_only and len(policy.sources) > 1 and not base.exists() and base.resolve() == base:
+            continue
         if not base.is_dir() or base.resolve() != base:
             raise ValueError(f"実在する検査対象のディレクトリを指定してください: {base}")
         start = len(files)
@@ -51,6 +54,8 @@ def source_files(root: Path, policy: Policy):
                 files.append(file.relative_to(root / policy.base).as_posix())
         if len(files) == start:
             raise ValueError(f"検査対象の TypeScript・JavaScript ファイルがありません: {base}")
+    if not files:
+        raise ValueError("検査対象のファイルがありません。")
     return sorted(files)
 
 
@@ -59,21 +64,26 @@ def raise_walk_error(error):
 
 
 def parse(root, policy, files, excluded, snapshot=None):
-    # Excluded test files still participate in resolution as import targets.
-    targets = [path for path in files if path not in excluded]
+    # Read test declarations without opting their dependencies into other checks.
+    check_constants = policy.severity["as-const"] != "off"
+    only_constants = {p for p in files if check_constants and (policy.const_only or p in excluded)
+                      and p.endswith((".ts", ".tsx", ".mts", ".cts")) and not p.endswith((".d.ts", ".d.mts", ".d.cts"))}
+    skipped = (set(files) if policy.const_only else excluded) - only_constants
+    targets = [path for path in files if path not in skipped]
     if snapshot is None:
         contents = ((root / policy.base / path).read_text(encoding="utf-8") for path in targets)
     else:
         contents = snapshot.texts(targets, policy.base)
     inputs = [
-        {"path": path, "skip": True} if path in excluded
-        else {"path": path, "text": next(contents)}
+        {"path": path, "skip": True} if path in skipped
+        else {"path": path, "text": next(contents), "constantsOnly": path in only_constants}
         for path in files
     ]
     payload = {
         "root": str(root), "base": policy.base, "inputs": inputs,
         "tsconfig": policy.tsconfig, "ignoredDirs": IGNORED_DIRS,
-        "snapshot": snapshot.blobs if snapshot else None,
+        "resolveImports": policy.resolve_imports, "checkConstants": check_constants,
+        "snapshot": snapshot.blobs if snapshot and policy.resolve_imports else None,
         "externalPaths": policy.external_paths, "extensions": SOURCE_EXTENSIONS,
     }
     if policy.database and any(policy.severity[rule] != "off" for rule in DATABASE_RULES):
@@ -91,7 +101,9 @@ def parse(root, policy, files, excluded, snapshot=None):
     rows = json.loads(result.stdout)
     if [row["path"] for row in rows] != targets:
         raise ValueError("解析結果と対象ファイルが一致しません。")
-    if "database" in payload and any("database" not in row for row in rows):
+    if check_constants and any("constants" not in row for row in rows):
+        raise ValueError("定数の解析結果がありません。")
+    if "database" in payload and any("database" not in row for row in rows if row["path"] not in only_constants):
         raise ValueError("DB 操作の解析結果がありません。")
     return rows
 
@@ -206,6 +218,12 @@ class Inspector:
 
     def inspect(self, row):
         path = row["path"]
+        for item in row.get("constants", []):
+            if item["state"] == "missing":
+                self.report("as-const", path, item["line"],
+                            f'定数 {item["name"]} のリテラルに as const を付けてください。', item["name"])
+        if row.get("constantsOnly"):
+            return
         layer = self.policy.layer(path)
         if "database" in row:
             self.database(row, layer)

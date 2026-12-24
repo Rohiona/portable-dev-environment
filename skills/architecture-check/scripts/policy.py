@@ -18,6 +18,8 @@ BOUNDARIES = (
 )
 ADVISORIES = ("complex-function", "large-file", "clock-read", "entry-branch")
 DATABASE_RULES = ("db-package", "db-operation", "db-export")
+IMPORT_RULES = ("unknown-layer", "dynamic-import", "absolute-import", "extension", "outside-source",
+                "test-dependency", "group-boundary", "dependency", *DATABASE_RULES)
 LIMITS = {
     "lines": 40, "branches": 8, "nesting": 3,
     "fileLines": 250, "ports": 3, "domainValues": 3,
@@ -126,8 +128,8 @@ class Policy:
         self.test_patterns = [
             _path(pattern, "testPatterns") for pattern in _strings(raw.get("testPatterns", []), "testPatterns")
         ]
-        layers = raw.get("layers")
-        if not isinstance(layers, dict) or not layers:
+        layers = raw.get("layers", {})
+        if not isinstance(layers, dict) or ("layers" in raw and not layers):
             raise ValueError("layers に層ごとの依存先を定義してください。")
         for name in layers:
             _path(name, "layers")
@@ -172,7 +174,13 @@ class Policy:
 
         self.severity = dict.fromkeys(BOUNDARIES + DATABASE_RULES, "error")
         self.severity.update(dict.fromkeys(ADVISORIES, "warn" if "responsibility" in raw else "off"))
+        self.severity["as-const"] = "off"
         overrides = _fields(raw.get("severity", {}), self.severity, "severity")
+        if not layers:
+            if overrides.get("as-const") not in ("warn", "error") or any(
+                    k != "as-const" and v != "off" for k, v in overrides.items()):
+                raise ValueError("as-const だけを有効にする場合を除き layers が必要です。")
+            self.severity = dict.fromkeys(self.severity, "off")
         applicability = {
             **dict.fromkeys(DATABASE_RULES, self.database),
             "placement": self.groups,
@@ -190,6 +198,12 @@ class Policy:
         for k, v in self.severity.items():
             if v not in ("off", "warn", "error"):
                 raise ValueError(f"severity.{k} は error、warn、off から選んでください。")
+        active = {k for k, v in self.severity.items() if v != "off"}
+        self.const_only = active == {"as-const"}
+        self.resolve_imports = bool(active.intersection(IMPORT_RULES) or (
+            "large-file" in active and (
+                (self.roles["portUsers"] and self.roles["ports"]) or
+                (self.roles["infrastructure"] and self.roles["domain"]))))
         self.hints = _fields(raw.get("hints", {}), self.severity, "hints")
         self.scope = _fields(raw.get("scope", {}), self.severity, "scope")
         for rule, scope in self.scope.items():
