@@ -31,15 +31,24 @@ class ConstantTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, env=self.env, text=True).strip()
 
-    def run_check(self, *args, policy=ONLY, code=1):
+    def run_cli(self, *args, policy=ONLY, code=0):
         self.config.write_text(json.dumps(policy))
-        result = subprocess.run([sys.executable, "-B", CHECK, "--config", self.config, "--json", *args],
+        result = subprocess.run([sys.executable, "-B", CHECK, "--config", self.config, *args],
                                 cwd=self.root, env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+        return result
+
+    def run_check(self, *args, policy=ONLY, code=1):
+        result = self.run_cli("--json", *args, policy=policy, code=code)
         if code == 2:
             self.assertTrue(result.stderr.strip())
             return result.stderr
         return json.loads(result.stdout)
+
+    def assert_missing_warning(self, result, *paths):
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        for path in paths:
+            self.assertEqual(result.stderr.count(path), 1, result.stderr)
 
     def test_literals_and_multiple_declarations(self):
         self.write(PAGE, """export const LENS_A = "blue", LENS_B2 = 8_192;
@@ -155,8 +164,55 @@ const ANGLE = ((2));""")
 
     def test_branch_missing_one_optional_const_source(self):
         profile = {"sources": ["src", "observatory"], "severity": {"as-const": "error"}}
-        self.assertEqual(self.run_check(policy=profile, code=0), [])
+        clean = self.run_cli(policy=profile)
+        self.assertEqual(clean.stdout, "")
+        self.assert_missing_warning(clean, "observatory")
         self.write(PAGE, "const NEW_ORBIT = 3;")
-        self.assertEqual(self.run_check(policy=profile)[0]["file"], PAGE)
+        result = self.run_cli("--json", policy=profile, code=1)
+        self.assert_missing_warning(result, "observatory")
+        self.assertEqual([r["key"] for r in json.loads(result.stdout)], [["as-const", PAGE, "NEW_ORBIT"]])
+
+    def test_misspelled_sources_warn_once_and_keep_status_machine_readable(self):
+        missing = ["apps/viewre", "libs/optcis"]
+        profile = {"sources": ["src", *missing], "severity": {"as-const": "error"}}
+        self.write("apps/viewer/index.ts", "export {};")
+        self.write("libs/optics/index.ts", "export {};")
+        result = self.run_cli("--full", "--json", policy=profile)
+        self.assert_missing_warning(result, *missing)
+        self.assertEqual(json.loads(result.stdout), [])
+        self.write(PAGE, "const BROKEN = ;")  # Status must not parse sources.
+        plain = self.run_cli("--status", policy=profile)
+        detail = self.run_cli("--status", "--json", policy=profile)
+        for result in (plain, detail):
+            self.assert_missing_warning(result, *missing)
+        status = json.loads(detail.stdout)
+        self.assertEqual(status["missingSources"], missing)
+        self.assertEqual(json.loads(plain.stdout), status["severity"])
+
+    def test_missing_sources_use_index_for_staged_and_working_tree_for_status(self):
+        profile = {"sources": ["src", "charts"], "severity": {"as-const": "error"}}
+        self.git("init", "-q", "-b", "trunk", "--template=")
+        self.write("charts-old/view.ts", "export {};")
+        self.git("add", "src", "charts-old")
+        self.git("-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-qm", "Start")
+        self.write("charts/view.ts", "export {};")
+        staged = self.run_cli("--staged", "--json", policy=profile)
+        self.assert_missing_warning(staged, "charts")
+        self.assertEqual(json.loads(staged.stdout), [])
+        self.assertEqual(self.run_check("--status", policy=profile, code=0)["missingSources"], [])
+        self.assertEqual(self.run_cli("--base", "trunk", policy=profile).stderr, "")
+        self.git("add", "charts")
+        (self.root / "charts").rename(self.root / "draft")
+        self.assertEqual(self.run_cli("--staged", policy=profile).stderr, "")
+        self.assertEqual(self.run_check("--status", policy=profile, code=0)["missingSources"], ["charts"])
+
+    def test_required_invalid_or_empty_sources_still_fail(self):
+        profile = {"sources": ["src", "observatory"], "severity": {"as-const": "error"}}
+        self.run_check(policy=profile | {"sources": ["absent"]}, code=2)
         self.run_check(policy=profile | {"sources": ["absent", "missing"]}, code=2)
         self.run_check(policy=profile | {"layers": {"src": [], "observatory": []}}, code=2)
+        self.write("observatory/notes.txt", "No code")
+        self.run_check(policy=profile, code=2)
+        (self.root / "observatory").rename(self.root / "notes")
+        (self.root / "observatory").symlink_to("missing")
+        self.run_check(policy=profile, code=2)

@@ -26,13 +26,32 @@ DB_PACKAGES = (*DRIVERS, "kysely", "drizzle-orm", "@prisma/client", "typeorm", "
                "@mikro-orm/core", "mongodb", "mongoose")
 
 
+def report_missing_sources(root: Path, policy: Policy, snapshot: GitSnapshot | None = None):
+    # Older branches can predate a component. Only the as-const rule allows a partial scan.
+    if not policy.const_only or len(policy.sources) < 2:
+        return []
+    missing = []
+    for source in policy.sources:
+        if snapshot is not None:
+            if not any(name.startswith(source + "/") for name in snapshot.blobs):
+                missing.append(source)
+        else:
+            base = root / source
+            if not base.exists() and base.resolve() == base:
+                missing.append(source)
+    if missing:
+        print(f"警告  次のディレクトリが見つからないため検査を省略します。{json.dumps(missing, ensure_ascii=False)}",
+              file=sys.stderr)
+    return missing
+
+
 def source_files(root: Path, policy: Policy):
     files = []
+    missing = report_missing_sources(root, policy)
     for source in policy.sources:
-        base = root / source
-        # A component can be absent on a branch created before that component existed.
-        if policy.const_only and len(policy.sources) > 1 and not base.exists() and base.resolve() == base:
+        if source in missing:
             continue
+        base = root / source
         if not base.is_dir() or base.resolve() != base:
             raise ValueError(f"実在する検査対象のディレクトリを指定してください: {base}")
         start = len(files)
@@ -284,8 +303,10 @@ class Inspector:
                 self.report("clock-read", path, line, f'{name} に時刻を読む箇所が {fn["clockReads"]} 個あります。', *owner)
 
 
-def inspect(root, policy, args, snapshot=None):
+def inspect(root, policy, args, snapshot=None, *, historical=False):
     checker = Inspector(policy, args.all)
+    if snapshot is not None and not historical:
+        report_missing_sources(root, policy, snapshot)
     files = snapshot.files if snapshot else source_files(root, policy)
     if not files:
         return []
@@ -301,7 +322,7 @@ def fork_counts(root, policy, args, comparison, tip, cache):
     fork = comparison.fork(root, tip)
     if fork not in cache:
         before = GitSnapshot(root, policy, fork)
-        cache[fork] = counts(inspect(root, policy, args, before)) + comparison.exceptions
+        cache[fork] = counts(inspect(root, policy, args, before, historical=True)) + comparison.exceptions
     return cache[fork]
 
 
@@ -311,11 +332,13 @@ def run(root, policy, args):
     comparison = None if args.full or args.staged else read_comparison(root, args, policy)
     uses_baseline = any(scope == "new" and policy.severity[rule] != "off" for rule, scope in policy.scope.items())
     if args.status:
+        missing = report_missing_sources(root, policy)
         status = policy.severity
         if args.json:
             default = "new" if uses_baseline or comparison else "all"
             status = {
                 "severity": policy.severity,
+                "missingSources": missing,
                 "database": policy.database,
                 "scope": {name: policy.scope.get(name, default) for name in policy.severity},
                 "config": str(args.config),
@@ -344,7 +367,7 @@ def run(root, policy, args):
     elif args.staged or args.base or args.generate_baseline:
         commit = comparison_commit(root, args.base)
         original = GitSnapshot(root, policy, commit)
-        existing = counts(inspect(root, policy, args, original))
+        existing = counts(inspect(root, policy, args, original, historical=True))
         if args.generate_baseline:
             if not original.files:
                 raise ValueError("基準コミットに検査対象がありません。")
@@ -362,7 +385,7 @@ def run(root, policy, args):
                 raise ValueError("HEAD とステージ済みの内容に検査対象がありません。")
 
             def inspect_commit(oid):
-                return inspect(root, policy, args, GitSnapshot(root, policy, oid))
+                return inspect(root, policy, args, GitSnapshot(root, policy, oid), historical=True)
 
             existing = staged_counts(root, commit, existing, inspect_commit)
     elif not args.full and (args.explicit_baseline or uses_baseline):
