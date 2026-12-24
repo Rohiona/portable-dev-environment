@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { text as readText } from 'node:stream/consumers';
 import ts from 'typescript';
 import { createResolver } from './resolve.mjs';
+import { databaseCollector } from './database.mjs';
 
 const MODULE_OWNER = '<module>';
 const ANONYMOUS = '<anonymous>';
@@ -187,7 +188,8 @@ function countLines(sourceFile) {
   return starts.at(-1) === sourceFile.text.length ? starts.length - 1 : starts.length;
 }
 
-function extractFile(path, sourceFile, resolveImport) {
+function extractFile(path, sourceFile, resolveImport, database) {
+  const references = database && new Map();
   const lineOf = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
   const firstLine = (node) => lineOf(node.getStart(sourceFile));
   const imports = [];
@@ -205,6 +207,7 @@ function extractFile(path, sourceFile, resolveImport) {
     if (entry.spec === null) entry.expression = hashSyntax(target, sourceFile);
     else Object.assign(entry, resolveImport(entry.spec, entry.line));
     imports.push(entry);
+    references?.set(node, entry);
   };
 
   const visitFunction = (node) => {
@@ -253,7 +256,9 @@ function extractFile(path, sourceFile, resolveImport) {
   }
 
   ts.forEachChild(sourceFile, visit);
-  return { path, lines: countLines(sourceFile), imports, loops, functions };
+  const row = { path, lines: countLines(sourceFile), imports, loops, functions };
+  database?.collect(sourceFile, row, references);
+  return row;
 }
 
 // ---- エントリポイント ----
@@ -269,14 +274,16 @@ try {
   const project = JSON.parse(await readText(process.stdin));
   const forFile = createResolver(project);
   const results = [];
-  // AST はファイルごとに使い終えて、モノレポ全体の構文木を同時に保持しない。
+  // DB に関係するファイルだけ名前の照合が終わるまで保持する。
+  const database = project.database && databaseCollector(project.database);
   for (const { path, text, skip } of project.inputs) {
     if (skip) continue;
     const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
     const errors = syntaxErrors(path, sourceFile);
     if (errors.length) throw new Error(errors.join('\n'));
-    results.push(extractFile(path, sourceFile, forFile(path)));
+    results.push(extractFile(path, sourceFile, forFile(path), database));
   }
+  database?.finish();
   process.stdout.write(`${JSON.stringify(results)}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);

@@ -16,10 +16,14 @@ from baseline import (
     GitSnapshot, check_generation_request, comparison_commit, confirm_generation, counts, fingerprint,
     load_baseline, new_findings, profile_folder, read_record, write_baseline,
 )
-from policy import GROUP_NAME, IGNORED_DIRS, SOURCE_EXTENSIONS, Policy
+from policy import DATABASE_RULES, GROUP_NAME, IGNORED_DIRS, SOURCE_EXTENSIONS, Policy
 from comparison import read_comparison
 
 EXTRACTOR = Path(__file__).resolve().with_name("extract.mjs")
+DRIVERS = ("mysql2", "mysql", "pg", "postgres", "sqlite3", "better-sqlite3", "mariadb", "mssql",
+           "oracledb", "@libsql/client", "@neondatabase/serverless", "@planetscale/database", "node:sqlite")
+DB_PACKAGES = (*DRIVERS, "kysely", "drizzle-orm", "@prisma/client", "typeorm", "knex", "sequelize",
+               "@mikro-orm/core", "mongodb", "mongoose")
 
 
 def source_files(root: Path, policy: Policy):
@@ -72,6 +76,12 @@ def parse(root, policy, files, excluded, snapshot=None):
         "snapshot": snapshot.blobs if snapshot else None,
         "externalPaths": policy.external_paths, "extensions": SOURCE_EXTENSIONS,
     }
+    if policy.database and any(policy.severity[rule] != "off" for rule in DATABASE_RULES):
+        # Reuse the same longest-prefix classification for the working tree, index and Git blobs.
+        payload["database"] = {
+            "adapters": [p for p in files if policy.layer(p) in policy.database["infrastructure"]],
+            "packages": DB_PACKAGES,
+        }
     result = subprocess.run(
         ["node", str(EXTRACTOR)], input=json.dumps(payload, ensure_ascii=False),
         capture_output=True, encoding="utf-8",
@@ -81,6 +91,8 @@ def parse(root, policy, files, excluded, snapshot=None):
     rows = json.loads(result.stdout)
     if [row["path"] for row in rows] != targets:
         raise ValueError("解析結果と対象ファイルが一致しません。")
+    if "database" in payload and any("database" not in row for row in rows):
+        raise ValueError("DB 操作の解析結果がありません。")
     return rows
 
 
@@ -90,7 +102,7 @@ class Inspector:
         self.show_single = show_single
         self.results = []
 
-    def report(self, rule, path, line, message, *identity):
+    def report(self, rule, path, line, message, *identity, owner=None):
         level = self.policy.severity[rule]
         if level == "off":
             return
@@ -100,6 +112,7 @@ class Inspector:
             "rule": rule, "file": file, "line": line, "severity": level,
             "message": (message + " " + hint).strip(),
             "key": [rule, file, *identity],
+            **({"owner": owner} if owner is not None else {}),
         })
 
     def placement(self, path, layer):
@@ -141,6 +154,10 @@ class Inspector:
             self.report("outside-source", path, line, f"検査範囲の外を参照しています。{spec} → {target}", target)
             return None
         dest = self.policy.layer(target)
+        if layer is None:
+            if dest in self.policy.database["infrastructure"]:
+                self.report("dependency", path, line, f"未分類のファイルから DB 基盤を参照しています。{target}", target)
+            return None
         if dest is None:
             self.report("unknown-layer", path, line, f"参照先の層を確認してください。{target}", target)
             return None
@@ -166,10 +183,33 @@ class Inspector:
             return False
         return left[0] != right[0] and f"{dest}/{right[0]}" not in group.shared
 
+    def database(self, row, layer):
+        path = row["path"]
+        roles = self.policy.database
+        repository = layer in roles["repositories"]
+        if layer not in roles["infrastructure"]:
+            for item in row["imports"]:
+                spec = item.get("dbPackage")
+                if spec and (not repository or item["dbRoot"] in DRIVERS):
+                    self.report("db-package", path, item["line"],
+                                f"DB パッケージ {spec} の直接参照はこの層で許可されていません。", spec)
+            for item in row["database"]["exports"]:
+                self.report("db-export", path, item["line"],
+                            f'接続や DB 操作を公開しています。{item["name"]} の公開範囲を確認してください。',
+                            item["name"])
+        if not repository:
+            for item in row["database"]["operations"]:
+                owner, op, table = item["owner"], item["op"], item["table"]
+                action = {"PASS": "接続の引き渡し", "TRANSACTION": "トランザクション開始"}.get(op, f"{op}（{table}）")
+                self.report("db-operation", path, item["line"],
+                            f"{owner} の {action}を Repository に移してください。", op, table, owner=owner)
+
     def inspect(self, row):
         path = row["path"]
         layer = self.policy.layer(path)
-        if layer is None:
+        if "database" in row:
+            self.database(row, layer)
+        if layer is None and not self.policy.database:
             return
         testing = self.policy.is_test(path)
         ports = set()
@@ -185,7 +225,7 @@ class Inspector:
             group = self.policy.groups.get(dest)
             if dest in roles["ports"] and not (group and str(PurePosixPath(target).parent) in group.shared):
                 ports.add(target)
-        if testing:
+        if testing or layer is None:
             return
         if layer in self.policy.no_await:
             for loop in row["loops"]:
@@ -258,6 +298,7 @@ def run(root, policy, args):
             default = "new" if uses_baseline or comparison else "all"
             status = {
                 "severity": policy.severity,
+                "database": policy.database,
                 "scope": {name: policy.scope.get(name, default) for name in policy.severity},
                 "config": str(args.config),
                 "shared": args.shared,
