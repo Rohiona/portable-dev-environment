@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
@@ -44,6 +45,52 @@ def merge_base(root, head, other, ref):
     if len(bases) != 1:
         raise ValueError(f"{ref} との分岐点を一つに特定できません。")
     return bases[0]
+
+
+def merge_heads(root, head):
+    """Read the current worktree's MERGE_HEAD, including all octopus parents."""
+    path = root / os.fsdecode(git(root, "rev-parse", "--git-path", "MERGE_HEAD")).removesuffix("\n")
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"MERGE_HEAD が通常のファイルではありません。{path}")
+    parents = path.read_text(encoding="ascii").removesuffix("\n").split("\n")
+    if any(len(oid) != len(head) or not COMMIT.fullmatch(oid) for oid in parents):
+        raise ValueError(f"MERGE_HEAD のオブジェクト ID が不正です。{path}")
+    return parents
+
+
+def staged_counts(root, head, head_counts, inspect_commit):
+    parents = merge_heads(root, head)
+    if not parents:
+        return head_counts
+    cache = {head: head_counts}
+
+    def at(commit):
+        if commit not in cache:
+            cache[commit] = counts(inspect_commit(commit))
+        return cache[commit]
+
+    existing = head_counts.copy()
+    seen = set()
+    for oid in parents:
+        # MERGE_HEAD can name an annotated tag. Count its commit only once.
+        parent = git(root, "rev-parse", "--verify", "--end-of-options", oid + "^{commit}").decode().strip()
+        if parent in seen:
+            raise ValueError(f"MERGE_HEAD に同じコミットが複数あります。{parent}")
+        seen.add(parent)
+        bases = git(root, "merge-base", "--all", head, parent).decode().splitlines()
+        if not bases or any(not COMMIT.fullmatch(base) for base in bases):
+            raise ValueError("MERGE_HEAD との分岐点を取得できません。")
+        # In a criss-cross merge each key may peak at a different common ancestor.
+        # Counter union takes that maximum. Subtraction keeps only positive increments.
+        maxima = Counter()
+        for base in bases:
+            maxima |= at(base)
+        existing.update(at(parent) - maxima)
+    return existing
 
 
 def profile_folder(root):

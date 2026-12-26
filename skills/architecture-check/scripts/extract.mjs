@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { text as readText } from 'node:stream/consumers';
 import ts from 'typescript';
 import { createResolver } from './resolve.mjs';
+import { databaseCollector } from './database.mjs';
 
 const MODULE_OWNER = '<module>';
 const ANONYMOUS = '<anonymous>';
@@ -187,7 +188,8 @@ function countLines(sourceFile) {
   return starts.at(-1) === sourceFile.text.length ? starts.length - 1 : starts.length;
 }
 
-function extractFile(path, sourceFile, resolveImport) {
+function extractFile(path, sourceFile, resolveImport, database) {
+  const references = database && new Map();
   const lineOf = (position) => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
   const firstLine = (node) => lineOf(node.getStart(sourceFile));
   const imports = [];
@@ -198,6 +200,7 @@ function extractFile(path, sourceFile, resolveImport) {
   let frame = moduleFrame;
 
   const collectImport = (node) => {
+    if (!resolveImport) return;
     const dependency = dependencyOf(node);
     if (dependency === null) return;
     const { target, values } = dependency;
@@ -205,6 +208,7 @@ function extractFile(path, sourceFile, resolveImport) {
     if (entry.spec === null) entry.expression = hashSyntax(target, sourceFile);
     else Object.assign(entry, resolveImport(entry.spec, entry.line));
     imports.push(entry);
+    references?.set(node, entry);
   };
 
   const visitFunction = (node) => {
@@ -253,7 +257,56 @@ function extractFile(path, sourceFile, resolveImport) {
   }
 
   ts.forEachChild(sourceFile, visit);
-  return { path, lines: countLines(sourceFile), imports, loops, functions };
+  const row = { path, lines: countLines(sourceFile), imports, loops, functions };
+  database?.collect(sourceFile, row, references);
+  return row;
+}
+
+function unparenthesized(node) {
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+}
+
+function literal(node) {
+  if (ts.isPrefixUnaryExpression(node)) {
+    return (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.PlusToken) &&
+      ts.isNumericLiteral(unparenthesized(node.operand));
+  }
+  return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword ||
+    ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node);
+}
+
+// Keep counts and rule decisions on the same AST. A nested assertion on a property
+// does not apply to the enclosing object.
+function constants(source) {
+  if (source.isDeclarationFile || !/\.(?:ts|tsx|mts|cts)$/.test(source.fileName)) return [];
+  const results = [];
+  for (const stmt of source.statements) {
+    if (!ts.isVariableStatement(stmt) ||
+        (stmt.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+        stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      if (!ts.isIdentifier(decl.name) || !/^[A-Z][A-Z0-9_]*$/.test(decl.name.text) || !decl.initializer) continue;
+      let expr = unparenthesized(decl.initializer);
+      let state = 'missing';
+      if (ts.isSatisfiesExpression(expr)) {
+        state = 'satisfies';
+        expr = unparenthesized(expr.expression);
+      }
+      if (ts.isAsExpression(expr) || ts.isTypeAssertionExpression(expr)) {
+        const type = expr.type;
+        state = ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'const'
+          ? 'asserted' : 'other-assertion';
+        expr = unparenthesized(expr.expression);
+      }
+      if (decl.type) state = 'typed';
+      if (!literal(expr)) continue;
+      const line = source.getLineAndCharacterOfPosition(decl.name.getStart(source)).line + 1;
+      results.push({name: decl.name.text, line, state});
+    }
+  }
+  return results;
 }
 
 // ---- エントリポイント ----
@@ -267,16 +320,20 @@ function syntaxErrors(path, sourceFile) {
 
 try {
   const project = JSON.parse(await readText(process.stdin));
-  const forFile = createResolver(project);
+  const forFile = project.resolveImports === false ? undefined : createResolver(project);
   const results = [];
-  // AST はファイルごとに使い終えて、モノレポ全体の構文木を同時に保持しない。
-  for (const { path, text, skip } of project.inputs) {
+  // DB に関係するファイルだけ名前の照合が終わるまで保持する。
+  const database = project.database && databaseCollector(project.database);
+  for (const { path, text, skip, constantsOnly } of project.inputs) {
     if (skip) continue;
     const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
     const errors = syntaxErrors(path, sourceFile);
     if (errors.length) throw new Error(errors.join('\n'));
-    results.push(extractFile(path, sourceFile, forFile(path)));
+    const row = constantsOnly ? {path, constantsOnly} : extractFile(path, sourceFile, forFile?.(path), database);
+    if (project.checkConstants) row.constants = constants(sourceFile);
+    results.push(row);
   }
+  database?.finish();
   process.stdout.write(`${JSON.stringify(results)}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);

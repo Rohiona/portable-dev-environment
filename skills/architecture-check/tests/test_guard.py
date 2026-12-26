@@ -225,6 +225,62 @@ class GuardTests(unittest.TestCase):
                     "cat <<'EOF' >link/x\nsafe\nEOF", "cat <<'EOF'\nsafe\nEOF\ntouch link/x"]:
             self.guard("Bash", {"command":cmd})
 
+    def test_python_report_heredoc(self):
+        body = """import re
+from pathlib import Path
+report = Path('/tmp/architecture-check-report.json')
+pattern = re.compile(r'''["']''')
+print(pattern.findall(report.read_text()))
+"""
+        for header in ("python3 - <<'PY'", "python3 <<'PY'", 'python3 -B - <<"PY"'):
+            with self.subTest(header=header):
+                self.guard("Bash", {"command":header + "\n" + body + "PY\n"}, False)
+        comment = """python3 -B - <<'PY'
+# Here's a report
+import re
+re.compile(r"[']")
+print('~/Documents/outputs/architecture-check-phase5-review')
+PY"""
+        self.guard("exec_command", {"cmd":comment}, False)
+
+    def test_python_report_with_encoding_declaration_is_not_exempt(self):
+        for prefix in ["# coding: utf-8", "# report\n  # -*- coding=latin-1 -*-"]:
+            with self.subTest(prefix=prefix):
+                command = f"python3 - <<'PY'\n{prefix}\n# Here's a report\nprint('/tmp/architecture-check-demo')\nPY"
+                self.guard("Bash", {"command":command})
+
+    def test_python_report_exception_does_not_hide_other_operations(self):
+        start = "python3 - <<'PY'\n# Here's a report\nprint('/tmp/architecture-check-demo')\n"
+        for extra in [
+            'print(".git/hooks/pre-commit")', 'open("link/file", "w")', 'print("link/file")',
+            'from pathlib import Path; print(Path(".git/hooks/pre-commit").read_text())',
+            'from pathlib import Path; Path("output").write_text("x")',
+            'from pathlib import Path; Path(".git", "hooks", "pre-push").read_text()',
+            'from pathlib import Path; Path(Path("source").read_text()).read_text()',
+            'print("~/.config/architecture-check/demo")', 'print(".local/share/architecture-check/guards")',
+            'import os; os.system("git commit -n")', 'exec(payload)', 'invalid python',
+            'PY\ntouch link/file\ncat', 'PY\ngit commit -n\n#',
+        ]:
+            with self.subTest(extra=extra):
+                self.guard("Bash", {"command":start + extra + "\nPY"})
+        for cmd in [start, start.replace("'PY'", "PY") + "PY", start + "PY\ntouch link/file",
+                    start.replace("<<", ">link/file <<") + "PY"]:
+            self.guard("Bash", {"command":cmd})
+        self.guard("Bash", {"command":start + "PY"}, cwd=self.store)
+
+    def test_sed_only_prints_selected_lines(self):
+        for script in ("p", "1p", "1,20p", "2,$p"):
+            self.guard("Bash", {"command":f"sed -n '{script}' .git/hooks/pre-commit"}, False)
+        for cmd in [
+            "sed -i 's/x/y/' link/file", "sed -n '1p' -i link/file",
+            "sed -n 'w .git/hooks/pre-push' input", "sed -n 's/x/y/w .git/hooks/pre-push' input",
+            "sed -n '1p;e' link/file", "sed -n '1p' link/file -e 'w out'",
+            "sed -n '1p' input >link/file", "sed -n '1p' link/file >out", "sed -n '1p' link/file | tee link/file",
+            'sed -n 1p "$(touch link/file)"', "F='link/file -i'; sed -n 1p $F", "./sed -n 1p link/file",
+        ]:
+            with self.subTest(cmd=cmd):
+                self.guard("Bash", {"command":cmd})
+
     def test_actual_hook_command_missing_guard_warns_and_valid_guard_denies(self):
         spec = json.loads((GUARD.parent / "pre-tool-use.json").read_text())
         command = spec["command"]

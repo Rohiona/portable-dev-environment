@@ -14,17 +14,43 @@ import sys
 
 from baseline import (
     GitSnapshot, check_generation_request, comparison_commit, confirm_generation, counts, fingerprint,
-    load_baseline, new_findings, profile_folder, read_record, write_baseline,
+    load_baseline, new_findings, profile_folder, read_record, staged_counts, write_baseline,
 )
-from policy import GROUP_NAME, IGNORED_DIRS, SOURCE_EXTENSIONS, Policy
+from policy import DATABASE_RULES, GROUP_NAME, IGNORED_DIRS, SOURCE_EXTENSIONS, Policy
 from comparison import read_comparison
 
 EXTRACTOR = Path(__file__).resolve().with_name("extract.mjs")
+DRIVERS = ("mysql2", "mysql", "pg", "postgres", "sqlite3", "better-sqlite3", "mariadb", "mssql",
+           "oracledb", "@libsql/client", "@neondatabase/serverless", "@planetscale/database", "node:sqlite")
+DB_PACKAGES = (*DRIVERS, "kysely", "drizzle-orm", "@prisma/client", "typeorm", "knex", "sequelize",
+               "@mikro-orm/core", "mongodb", "mongoose")
+
+
+def report_missing_sources(root: Path, policy: Policy, snapshot: GitSnapshot | None = None):
+    # Older branches can predate a component. Only the as-const rule allows a partial scan.
+    if not policy.const_only or len(policy.sources) < 2:
+        return []
+    missing = []
+    for source in policy.sources:
+        if snapshot is not None:
+            if not any(name.startswith(source + "/") for name in snapshot.blobs):
+                missing.append(source)
+        else:
+            base = root / source
+            if not base.exists() and base.resolve() == base:
+                missing.append(source)
+    if missing:
+        print(f"警告  次のディレクトリが見つからないため検査を省略します。{json.dumps(missing, ensure_ascii=False)}",
+              file=sys.stderr)
+    return missing
 
 
 def source_files(root: Path, policy: Policy):
     files = []
+    missing = report_missing_sources(root, policy)
     for source in policy.sources:
+        if source in missing:
+            continue
         base = root / source
         if not base.is_dir() or base.resolve() != base:
             raise ValueError(f"実在する検査対象のディレクトリを指定してください: {base}")
@@ -47,6 +73,8 @@ def source_files(root: Path, policy: Policy):
                 files.append(file.relative_to(root / policy.base).as_posix())
         if len(files) == start:
             raise ValueError(f"検査対象の TypeScript・JavaScript ファイルがありません: {base}")
+    if not files:
+        raise ValueError("検査対象のファイルがありません。")
     return sorted(files)
 
 
@@ -55,23 +83,34 @@ def raise_walk_error(error):
 
 
 def parse(root, policy, files, excluded, snapshot=None):
-    # Excluded test files still participate in resolution as import targets.
-    targets = [path for path in files if path not in excluded]
+    # Read test declarations without opting their dependencies into other checks.
+    check_constants = policy.severity["as-const"] != "off"
+    only_constants = {p for p in files if check_constants and (policy.const_only or p in excluded)
+                      and p.endswith((".ts", ".tsx", ".mts", ".cts")) and not p.endswith((".d.ts", ".d.mts", ".d.cts"))}
+    skipped = (set(files) if policy.const_only else excluded) - only_constants
+    targets = [path for path in files if path not in skipped]
     if snapshot is None:
         contents = ((root / policy.base / path).read_text(encoding="utf-8") for path in targets)
     else:
         contents = snapshot.texts(targets, policy.base)
     inputs = [
-        {"path": path, "skip": True} if path in excluded
-        else {"path": path, "text": next(contents)}
+        {"path": path, "skip": True} if path in skipped
+        else {"path": path, "text": next(contents), "constantsOnly": path in only_constants}
         for path in files
     ]
     payload = {
         "root": str(root), "base": policy.base, "inputs": inputs,
         "tsconfig": policy.tsconfig, "ignoredDirs": IGNORED_DIRS,
-        "snapshot": snapshot.blobs if snapshot else None,
+        "resolveImports": policy.resolve_imports, "checkConstants": check_constants,
+        "snapshot": snapshot.blobs if snapshot and policy.resolve_imports else None,
         "externalPaths": policy.external_paths, "extensions": SOURCE_EXTENSIONS,
     }
+    if policy.database and any(policy.severity[rule] != "off" for rule in DATABASE_RULES):
+        # Reuse the same longest-prefix classification for the working tree, index and Git blobs.
+        payload["database"] = {
+            "adapters": [p for p in files if policy.layer(p) in policy.database["infrastructure"]],
+            "packages": DB_PACKAGES,
+        }
     result = subprocess.run(
         ["node", str(EXTRACTOR)], input=json.dumps(payload, ensure_ascii=False),
         capture_output=True, encoding="utf-8",
@@ -81,6 +120,10 @@ def parse(root, policy, files, excluded, snapshot=None):
     rows = json.loads(result.stdout)
     if [row["path"] for row in rows] != targets:
         raise ValueError("解析結果と対象ファイルが一致しません。")
+    if check_constants and any("constants" not in row for row in rows):
+        raise ValueError("定数の解析結果がありません。")
+    if "database" in payload and any("database" not in row for row in rows if row["path"] not in only_constants):
+        raise ValueError("DB 操作の解析結果がありません。")
     return rows
 
 
@@ -90,7 +133,7 @@ class Inspector:
         self.show_single = show_single
         self.results = []
 
-    def report(self, rule, path, line, message, *identity):
+    def report(self, rule, path, line, message, *identity, owner=None):
         level = self.policy.severity[rule]
         if level == "off":
             return
@@ -100,6 +143,7 @@ class Inspector:
             "rule": rule, "file": file, "line": line, "severity": level,
             "message": (message + " " + hint).strip(),
             "key": [rule, file, *identity],
+            **({"owner": owner} if owner is not None else {}),
         })
 
     def placement(self, path, layer):
@@ -141,6 +185,10 @@ class Inspector:
             self.report("outside-source", path, line, f"検査範囲の外を参照しています。{spec} → {target}", target)
             return None
         dest = self.policy.layer(target)
+        if layer is None:
+            if dest in self.policy.database["infrastructure"]:
+                self.report("dependency", path, line, f"未分類のファイルから DB 基盤を参照しています。{target}", target)
+            return None
         if dest is None:
             self.report("unknown-layer", path, line, f"参照先の層を確認してください。{target}", target)
             return None
@@ -166,10 +214,39 @@ class Inspector:
             return False
         return left[0] != right[0] and f"{dest}/{right[0]}" not in group.shared
 
+    def database(self, row, layer):
+        path = row["path"]
+        roles = self.policy.database
+        repository = layer in roles["repositories"]
+        if layer not in roles["infrastructure"]:
+            for item in row["imports"]:
+                spec = item.get("dbPackage")
+                if spec and (not repository or item["dbRoot"] in DRIVERS):
+                    self.report("db-package", path, item["line"],
+                                f"DB パッケージ {spec} の直接参照はこの層で許可されていません。", spec)
+            for item in row["database"]["exports"]:
+                self.report("db-export", path, item["line"],
+                            f'接続や DB 操作を公開しています。{item["name"]} の公開範囲を確認してください。',
+                            item["name"])
+        if not repository:
+            for item in row["database"]["operations"]:
+                owner, op, table = item["owner"], item["op"], item["table"]
+                action = {"PASS": "接続の引き渡し", "TRANSACTION": "トランザクション開始"}.get(op, f"{op}（{table}）")
+                self.report("db-operation", path, item["line"],
+                            f"{owner} の {action}を Repository に移してください。", op, table, owner=owner)
+
     def inspect(self, row):
         path = row["path"]
+        for item in row.get("constants", []):
+            if item["state"] == "missing":
+                self.report("as-const", path, item["line"],
+                            f'定数 {item["name"]} のリテラルに as const を付けてください。', item["name"])
+        if row.get("constantsOnly"):
+            return
         layer = self.policy.layer(path)
-        if layer is None:
+        if "database" in row:
+            self.database(row, layer)
+        if layer is None and not self.policy.database:
             return
         testing = self.policy.is_test(path)
         ports = set()
@@ -185,7 +262,7 @@ class Inspector:
             group = self.policy.groups.get(dest)
             if dest in roles["ports"] and not (group and str(PurePosixPath(target).parent) in group.shared):
                 ports.add(target)
-        if testing:
+        if testing or layer is None:
             return
         if layer in self.policy.no_await:
             for loop in row["loops"]:
@@ -226,8 +303,10 @@ class Inspector:
                 self.report("clock-read", path, line, f'{name} に時刻を読む箇所が {fn["clockReads"]} 個あります。', *owner)
 
 
-def inspect(root, policy, args, snapshot=None):
+def inspect(root, policy, args, snapshot=None, *, historical=False):
     checker = Inspector(policy, args.all)
+    if snapshot is not None and not historical:
+        report_missing_sources(root, policy, snapshot)
     files = snapshot.files if snapshot else source_files(root, policy)
     if not files:
         return []
@@ -243,7 +322,7 @@ def fork_counts(root, policy, args, comparison, tip, cache):
     fork = comparison.fork(root, tip)
     if fork not in cache:
         before = GitSnapshot(root, policy, fork)
-        cache[fork] = counts(inspect(root, policy, args, before)) + comparison.exceptions
+        cache[fork] = counts(inspect(root, policy, args, before, historical=True)) + comparison.exceptions
     return cache[fork]
 
 
@@ -253,11 +332,14 @@ def run(root, policy, args):
     comparison = None if args.full or args.staged else read_comparison(root, args, policy)
     uses_baseline = any(scope == "new" and policy.severity[rule] != "off" for rule, scope in policy.scope.items())
     if args.status:
+        missing = report_missing_sources(root, policy)
         status = policy.severity
         if args.json:
             default = "new" if uses_baseline or comparison else "all"
             status = {
                 "severity": policy.severity,
+                "missingSources": missing,
+                "database": policy.database,
                 "scope": {name: policy.scope.get(name, default) for name in policy.severity},
                 "config": str(args.config),
                 "shared": args.shared,
@@ -285,7 +367,7 @@ def run(root, policy, args):
     elif args.staged or args.base or args.generate_baseline:
         commit = comparison_commit(root, args.base)
         original = GitSnapshot(root, policy, commit)
-        existing = counts(inspect(root, policy, args, original))
+        existing = counts(inspect(root, policy, args, original, historical=True))
         if args.generate_baseline:
             if not original.files:
                 raise ValueError("基準コミットに検査対象がありません。")
@@ -301,6 +383,11 @@ def run(root, policy, args):
             snapshot = GitSnapshot(root, policy, None)
             if not original.files and not snapshot.files:
                 raise ValueError("HEAD とステージ済みの内容に検査対象がありません。")
+
+            def inspect_commit(oid):
+                return inspect(root, policy, args, GitSnapshot(root, policy, oid), historical=True)
+
+            existing = staged_counts(root, commit, existing, inspect_commit)
     elif not args.full and (args.explicit_baseline or uses_baseline):
         existing = load_baseline(baseline, fingerprint(policy, args.include_tests, args.all), shared=args.shared)
 

@@ -1,4 +1,4 @@
 interface:
   display_name: "アーキテクチャ検査"
-  short_description: "TypeScript・JavaScript の依存方向、配置、責務の偏りを検査する"
+  short_description: "TypeScript・JavaScript の依存方向、配置、DB 操作、責務の偏りを検査する"
   default_prompt: "$architecture-check で、このリポジトリの設定に従いアーキテクチャを検査してください。"

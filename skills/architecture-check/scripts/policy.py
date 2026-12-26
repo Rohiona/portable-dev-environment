@@ -17,6 +17,9 @@ BOUNDARIES = (
     "test-dependency", "group-boundary", "dependency", "await-in-loop",
 )
 ADVISORIES = ("complex-function", "large-file", "clock-read", "entry-branch")
+DATABASE_RULES = ("db-package", "db-operation", "db-export")
+IMPORT_RULES = ("unknown-layer", "dynamic-import", "absolute-import", "extension", "outside-source",
+                "test-dependency", "group-boundary", "dependency", *DATABASE_RULES)
 LIMITS = {
     "lines": 40, "branches": 8, "nesting": 3,
     "fileLines": 250, "ports": 3, "domainValues": 3,
@@ -62,11 +65,40 @@ class Group:
     shared: frozenset[str]
 
 
+def database_boundary(raw, allowed, layer_set):
+    """Use explicit roles or the closed repository/adapter boundary in older policies."""
+    if "database" in raw:
+        value = raw["database"]
+        if value is False:
+            return None
+        _fields(value, ("repositories", "infrastructure"), "database")
+        repositories = layer_set(value.get("repositories"), "database.repositories")
+        adapters = layer_set(value.get("infrastructure"), "database.infrastructure")
+        if not repositories or not adapters or repositories & adapters:
+            raise ValueError("database の各役割に重複しない層を指定してください。")
+        return {"mode": "explicit", "repositories": sorted(repositories), "infrastructure": sorted(adapters)}
+
+    # Match declared layer permissions only. Creating a folder in source cannot turn this on or off.
+    repositories, adapters = [], []
+    for layer, targets in allowed.items():
+        name = PurePosixPath(layer)
+        if name.name != "repository":
+            continue
+        pair = {str(name.with_name(s)) for s in ("kysely", "drizzle")}
+        if pair <= targets and not any(other not in pair and other != layer and pair & deps
+                                       for other, deps in allowed.items()):
+            repositories.append(layer)
+            adapters.extend(pair)
+    if repositories:
+        return {"mode": "layers", "repositories": sorted(repositories), "infrastructure": sorted(adapters)}
+    return None
+
+
 class Policy:
     def __init__(self, filename: Path):
         raw = json.loads(filename.read_text(encoding="utf-8"), object_pairs_hook=_object)
         _fields(raw, ("source", "sources", "tsconfig", "externalPaths", "layers", "groups", "testPatterns", "noAwaitIn",
-                      "responsibility", "severity", "scope", "hints"), "設定")
+                      "database", "responsibility", "severity", "scope", "hints"), "設定")
         self.signature = {k: v for k, v in raw.items() if k not in ("scope", "hints")}
         self.tsconfig = _path(raw["tsconfig"], "tsconfig") if "tsconfig" in raw else None
         if self.tsconfig and not self.tsconfig.endswith(".json"):
@@ -96,8 +128,8 @@ class Policy:
         self.test_patterns = [
             _path(pattern, "testPatterns") for pattern in _strings(raw.get("testPatterns", []), "testPatterns")
         ]
-        layers = raw.get("layers")
-        if not isinstance(layers, dict) or not layers:
+        layers = raw.get("layers", {})
+        if not isinstance(layers, dict) or ("layers" in raw and not layers):
             raise ValueError("layers に層ごとの依存先を定義してください。")
         for name in layers:
             _path(name, "layers")
@@ -111,6 +143,7 @@ class Policy:
             return names
 
         self.allowed = {k: layer_set(v, k) for k, v in layers.items()}
+        self.database = database_boundary(raw, self.allowed, layer_set)
         self.no_await = layer_set(raw.get("noAwaitIn", []), "noAwaitIn")
         self.groups: dict[str, Group] = {}
         groups = raw.get("groups", [])
@@ -139,10 +172,17 @@ class Policy:
             if type(v) is not int or v < 0:
                 raise ValueError(f"limits.{k} は 0 以上の整数で指定してください。")
 
-        self.severity = dict.fromkeys(BOUNDARIES, "error")
+        self.severity = dict.fromkeys(BOUNDARIES + DATABASE_RULES, "error")
         self.severity.update(dict.fromkeys(ADVISORIES, "warn" if "responsibility" in raw else "off"))
+        self.severity["as-const"] = "off"
         overrides = _fields(raw.get("severity", {}), self.severity, "severity")
+        if not layers:
+            if overrides.get("as-const") not in ("warn", "error") or any(
+                    k != "as-const" and v != "off" for k, v in overrides.items()):
+                raise ValueError("as-const だけを有効にする場合を除き layers が必要です。")
+            self.severity = dict.fromkeys(self.severity, "off")
         applicability = {
+            **dict.fromkeys(DATABASE_RULES, self.database),
             "placement": self.groups,
             "group-boundary": self.groups,
             "await-in-loop": self.no_await,
@@ -158,6 +198,12 @@ class Policy:
         for k, v in self.severity.items():
             if v not in ("off", "warn", "error"):
                 raise ValueError(f"severity.{k} は error、warn、off から選んでください。")
+        active = {k for k, v in self.severity.items() if v != "off"}
+        self.const_only = active == {"as-const"}
+        self.resolve_imports = bool(active.intersection(IMPORT_RULES) or (
+            "large-file" in active and (
+                (self.roles["portUsers"] and self.roles["ports"]) or
+                (self.roles["infrastructure"] and self.roles["domain"]))))
         self.hints = _fields(raw.get("hints", {}), self.severity, "hints")
         self.scope = _fields(raw.get("scope", {}), self.severity, "scope")
         for rule, scope in self.scope.items():
