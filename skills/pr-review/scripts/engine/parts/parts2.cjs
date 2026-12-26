@@ -77,7 +77,11 @@ if (process.argv.includes("--observations")) {
   } catch {
     result.warnings.push("関連箇所を取得できません。差分と batch で確認してください。")
   }
-  for (const [moduleName, label] of [["./ui-observations.cjs", "画面"], ["./union-use.cjs", "共有型"]]) {
+  for (const [moduleName, label] of [
+    ["./ui-observations.cjs", "画面"],
+    ["./union-use.cjs", "共有型"],
+    ["./state-observations.cjs", "状態"],
+  ]) {
     try {
       for (const item of require(moduleName)(L, DIFF)) {
         result.observations.push({ ...item, focus: true })

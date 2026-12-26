@@ -47,8 +47,8 @@ def invoice(b):
     )
 
 
-def short_text(item, view, related=0):
-    """Use actual impacts and conditions, without scores, names, or guessed priorities."""
+def first_text(item, view, related=0):
+    """Give one decision enough context without opening a second, detailed view."""
     b = item["body"]
     version = board.rel_(b)
     if b.get("before_answer") == "いいえ":
@@ -56,18 +56,39 @@ def short_text(item, view, related=0):
             b.get("scope"), "。範囲は未確認"
         )
     head = b.get("title", item["id"])
-    fields = [
-        f"【{view}・{item['id']}】{head}",
-        "実害　" + b.get("brief", b.get("trouble", "未確認")),
-        "条件　" + b.get("when", "未確認"),
-        "変更　" + version,
-    ]
-    if b.get("fix") not in NO:
-        fields.append("候補　" + b["fix"])
+    fields = [f"【{view}・{item['id']}】{head}"]
+    seen = {head}
+
+    def add(label, value):
+        if value not in NO and value not in seen:
+            fields.append(label + "　" + value)
+            seen.add(value)
+
+    add("実害", b.get("brief") or b.get("trouble"))
+    add("前提", b.get("premise"))
+    # Older submissions contain free text. Only number steps explicitly separated
+    # by the reviewer, so a quoted sentence or a code example stays intact.
+    sequence = b.get("now") if item["kind"] == "抜け" else b.get("happens")
+    if sequence not in NO and sequence not in seen:
+        steps = [s.strip() for s in sequence.split(" → ")]
+        if len(steps) > 1 and all(steps):
+            fields.append("起きる順番")
+            fields.extend(f"{n}. {step}" for n, step in enumerate(steps, 1))
+            seen.update(steps)
+        else:
+            add("今の動き" if item["kind"] == "抜け" else "起きること", sequence)
+    add("困ること", b.get("trouble"))
+    add("条件", b.get("when"))
+    fields.append("変更　" + version)
+    add("変更前", b.get("before_why"))
+    add("目的との関係", b.get("purpose"))
+    add("未決事項", b.get("undecided"))
+    add("要確認", b.get("decide"))
+    add("戻し方", b.get("recover"))
+    add("未確認", b.get("unsure"))
+    add("修正案", b.get("fix"))
     fields.append("手間　" + invoice(b))
-    for k, name in [("decide", "要確認"), ("risk", "影響"), ("unsure", "未確認")]:
-        if b.get(k) not in NO:
-            fields.append(name + "　" + b[k])
+    add("修正時の注意", b.get("risk"))
     if related:
         fields.append(
             f"関連する指摘がほかに{related}件あります。この回答の対象は {item['id']} だけです。"
@@ -222,7 +243,7 @@ def present(run, target=None, *, more=False):
     if more:
         text = f"【{v}・{i}】\n" + detail_text(run, b, i)
     else:
-        text = short_text(item, v, others)
+        text = first_text(item, v, others)
     if not history:
         text = board.intro(b) + "\n\n" + text
     deferred = next(
@@ -247,7 +268,7 @@ def present(run, target=None, *, more=False):
         text += "\n" + q["聞き直す理由"]
     if q.get("似た答え"):
         text += "\n関連あり。これは未回答です。"
-    # One short card binds to one ID. Only an explicit multi-view answer can cover more.
+    # One view binds to one ID. Only an explicit multi-view answer can cover more.
     a = {**q, "代表": i, "指摘": [x]}
     board.note_view(base, a, more, text=text, number=v)
     return text

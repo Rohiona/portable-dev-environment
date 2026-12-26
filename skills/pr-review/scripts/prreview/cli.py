@@ -109,7 +109,7 @@ def parser():
     command("list", "判断・未回答・未確認・対象外を一覧")
     command("stats", "時間・回答経路を集計")
     command("intro", "今回の変更と前提")
-    q = command("next", "次の未回答を1件表示")
+    q = command("next", "次の未回答を、経緯・影響・修正の手間と一緒に1件表示")
     q.add_argument("item", nargs="?")
     for k, h in (
         ("more", "表示の詳細"),

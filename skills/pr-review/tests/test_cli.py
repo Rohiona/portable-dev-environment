@@ -315,7 +315,10 @@ class Flow(unittest.TestCase):
         self.assertIn("未回答 1件", send("finish", key))
         card = send("next", key)
         self.assertEqual(send("resume", key), card)
-        for field in ("when", "brief", "unsure"):
+        for field in (
+            "brief", "when", "premise", "happens", "trouble", "recover",
+            "before_why", "purpose", "fix", "risk", "unsure",
+        ):
             self.assertIn(conditional[field], card)
         self.assertNotIn("要確認　", card)
         self.assertNotIn("通信遅延", card)
@@ -344,7 +347,9 @@ class Flow(unittest.TestCase):
         send("submit", key, stdin=dict(about=about(), checked=["P1"], findings=[gap]))
         self.assertIn("未回答 1件", send("finish", key))
         card = send("next", key)
-        self.assertIn(gap["decide"], card)
+        for field in ("premise", "now", "undecided", "decide", "before_why", "risk"):
+            self.assertIn(gap[field], card)
+        self.assertNotIn("戻し方　", card)
         self.assertEqual(send("resume", key), card)
         error = send(
             "amend", key, "chat-1", "--reason", "仕様の確認", stdin={"decide": "なし"}, result=2
@@ -435,6 +440,31 @@ class Flow(unittest.TestCase):
         send("change", key, "explain-2", "tip", "参考として")
         self.assertIn("explain-2", send("selected", key))
         self.assertIn("explain-1", send("selected", key))
+
+    def test_first_explanation_is_one_view_without_a_decision(self):
+        key = demo()
+        first = send("next", key, "explain-1")
+        self.assertIn("1. 一覧を開く\n2. 表示対象が0件になる\n3. 空の一覧に「1件」と出る", first)
+        self.assertEqual(first.count("空の一覧にも1件あるように見えます。"), 1)
+        self.assertNotIn("explain-2", first)
+        self.assertNotIn("重さ", first)
+        self.assertIn("変更前　", first)
+        self.assertIn("戻し方　", first)
+        self.assertIn("修正時の注意　", first)
+        self.assertIn("根拠", send("inspect", key, "explain-1"))
+        self.assertEqual(send("resume", key), first)
+        history = RUNS / key / "review/shown.jsonl"
+        self.assertEqual(len(history.read_text().splitlines()), 1)
+        self.assertEqual(json.loads(send("selected", key)), {})
+        send("answer", key, "V1", "ask", "作者に確認")
+        self.assertIn("V2", send("next", key))
+        self.assertIn("V3", send("more", key, "V2"))
+        self.assertEqual(json.loads(send("stats", key))["答え"], 1)
+        send("answer", key, "V3", "skip", "見送る")
+        counts = json.loads(send("stats", key))
+        self.assertEqual(counts["最初の説明だけ"], 1)
+        self.assertEqual(counts["詳しい説明を見た"], 1)
+        self.assertEqual(list(json.loads(send("selected", key))), ["explain-1"])
 
     def test_03_compare_and_separate(self):
         key = demo()
