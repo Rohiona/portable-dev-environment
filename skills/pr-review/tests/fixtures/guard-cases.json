@@ -1,0 +1,225 @@
+[
+  {
+    "name": "subtitle-empty-string-hidden",
+    "files": {
+      "src/card.ts": "export interface Card {\n  subtitle: string | null;\n}\n",
+      "src/list.ts": "import type { Card } from './card';\nexport function listSubtitle(card: Card) {\n  return card.subtitle ? card.subtitle : 'No subtitle';\n}\n",
+      "src/detail.ts": "import type { Card } from './card';\nexport function detailSubtitle(item: Card) {\n  return item.subtitle ? item.subtitle : 'No subtitle';\n}\n",
+      "src/new.ts": "import type { Card } from './card';\nexport function previewSubtitle(card: Card) {\n  return card.subtitle != null ? card.subtitle : 'No subtitle';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 3}],
+    "fixed": {
+      "src/new.ts": "import type { Card } from './card';\nexport function previewSubtitle(card: Card) {\n  return card.subtitle ? card.subtitle : 'No subtitle';\n}\n"
+    },
+    "note": "空の副題には既存の一覧と詳細と同じ代替文言を表示する。"
+  },
+  {
+    "name": "optional-label-default-on-empty",
+    "files": {
+      "src/form.ts": "export type FormOptions = {\n  submitLabel?: string;\n};\n",
+      "src/buttons.ts": "import type { FormOptions } from './form';\nexport function footerLabel(options: FormOptions) {\n  return options.submitLabel || 'Save';\n}\nexport function toolbarLabel(options: FormOptions) {\n  return options.submitLabel || 'Save';\n}\n",
+      "src/new.ts": "import type { FormOptions } from './form';\n\nexport function compactLabel(options: FormOptions) {\n  return options.submitLabel ?? 'Save';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 4}],
+    "fixed": {
+      "src/new.ts": "import type { FormOptions } from './form';\n\nexport function compactLabel(options: FormOptions) {\n  return options.submitLabel || 'Save';\n}\n"
+    },
+    "note": "ボタンの文言が空文字でも既定の Save を表示する。"
+  },
+  {
+    "name": "grid-gap-preserve-zero",
+    "files": {
+      "src/layout.ts": "export type GridLayout = {\n  gap: number | null;\n};\n",
+      "src/styles.ts": "import type { GridLayout } from './layout';\nexport function rowGap(layout: GridLayout) {\n  return layout.gap ?? 8;\n}\nexport function columnGap(grid: GridLayout) {\n  return grid.gap ?? 8;\n}\n",
+      "src/new.ts": "import type { GridLayout } from './layout';\nexport function previewGap(layout: GridLayout) {\n  return layout.gap || 8;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 3}],
+    "fixed": {
+      "src/new.ts": "import type { GridLayout } from './layout';\nexport function previewGap(layout: GridLayout) {\n  return layout.gap ?? 8;\n}\n"
+    },
+    "note": "余白に指定した 0 をプレビューにも反映する。"
+  },
+  {
+    "name": "aliased-import-explicit-blank-placeholder",
+    "files": {
+      "src/field.ts": "export interface FieldOptions {\n  placeholder?: string | null;\n}\n",
+      "src/inputs.ts": "import type { FieldOptions as InputOptions } from './field';\nexport function textHint(input: InputOptions) {\n  if (input.placeholder == null) return 'Type here';\n  return input.placeholder;\n}\nexport function multilineHint(field: InputOptions) {\n  if (field.placeholder == null) return 'Type here';\n  return field.placeholder;\n}\n",
+      "src/new.ts": "import type { FieldOptions as EditorOptions } from './field';\n\nexport function inlineHint(editor: EditorOptions) {\n  if (!editor.placeholder) return 'Type here';\n  return editor.placeholder;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 4}],
+    "fixed": {
+      "src/new.ts": "import type { FieldOptions as EditorOptions } from './field';\n\nexport function inlineHint(editor: EditorOptions) {\n  if (editor.placeholder == null) return 'Type here';\n  return editor.placeholder;\n}\n"
+    },
+    "note": "同じ型を別名で読み込んでも、明示した空のプレースホルダーを維持する。"
+  },
+  {
+    "name": "jsx-optional-caption-suppress-empty",
+    "files": {
+      "src/photo.ts": "export interface PhotoProps {\n  caption?: string | null;\n}\nexport function Caption(_props: { text: string }) {\n  return null;\n}\n",
+      "src/gallery.tsx": "import { Caption, type PhotoProps } from './photo';\nexport function Tile(props: PhotoProps) {\n  return props.caption ? <Caption text={props.caption} /> : null;\n}\nexport function Slide(photo: PhotoProps) {\n  return photo.caption ? <Caption text={photo.caption} /> : null;\n}\n",
+      "src/new.tsx": "import { Caption, type PhotoProps } from './photo';\nexport function Thumbnail(props: PhotoProps) {\n  return props.caption != null ? <Caption text={props.caption} /> : null;\n}\n"
+    },
+    "changed": ["src/new.tsx"],
+    "expected": [{"file": "src/new.tsx", "line": 3}],
+    "fixed": {
+      "src/new.tsx": "import { Caption, type PhotoProps } from './photo';\nexport function Thumbnail(props: PhotoProps) {\n  return props.caption ? <Caption text={props.caption} /> : null;\n}\n"
+    },
+    "note": "空のキャプションの場合はサムネイルでも Caption 要素を作らない。"
+  },
+  {
+    "name": "shared-constant-zero-border",
+    "files": {
+      "src/theme.ts": "export const theme: { borderWidth: number | null } = {\n  borderWidth: 0,\n};\n",
+      "src/panels.ts": "import { theme } from './theme';\nexport function panelBorder() {\n  return theme.borderWidth != null ? theme.borderWidth : 1;\n}\nexport function sidebarBorder() {\n  return theme.borderWidth != null ? theme.borderWidth : 1;\n}\n",
+      "src/new.ts": "import { theme } from './theme';\nexport function dialogBorder() {\n  return theme.borderWidth ? theme.borderWidth : 1;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 3}],
+    "fixed": {
+      "src/new.ts": "import { theme } from './theme';\nexport function dialogBorder() {\n  return theme.borderWidth != null ? theme.borderWidth : 1;\n}\n"
+    },
+    "note": "共通テーマの枠幅が 0 の場合はダイアログにも枠を付けない。"
+  },
+  {
+    "name": "optional-nullable-title-omitted",
+    "files": {
+      "src/draft.ts": "export interface Draft {\n  title?: string | null;\n}\n",
+      "src/labels.ts": "import type { Draft } from './draft';\nexport function tabTitle(draft: Draft) {\n  if (draft.title == null) return 'Untitled';\n  return draft.title;\n}\nexport function menuTitle(item: Draft) {\n  if (item.title == null) return 'Untitled';\n  return item.title;\n}\n",
+      "src/new.ts": "import type { Draft } from './draft';\nexport function dialogTitle(draft: Draft) {\n  if (draft.title === null) return 'Untitled';\n  return draft.title;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 3}],
+    "fixed": {
+      "src/new.ts": "import type { Draft } from './draft';\nexport function dialogTitle(draft: Draft) {\n  if (draft.title == null) return 'Untitled';\n  return draft.title;\n}\n"
+    },
+    "note": "タイトルが省略されたときにも null と同じ Untitled を返す。"
+  },
+  {
+    "name": "destructured-alias-progress-zero",
+    "files": {
+      "src/progress.ts": "export type Progress = {\n  percent?: number;\n};\n",
+      "src/views.ts": "import type { Progress } from './progress';\nexport function rowPercent(progress: Progress) {\n  return progress.percent ?? 'Pending';\n}\nexport function detailPercent(progress: Progress) {\n  return progress.percent ?? 'Pending';\n}\n",
+      "src/new.ts": "import type { Progress } from './progress';\nexport function badgePercent(progress: Progress) {\n  const { percent: value } = progress;\n  return value || 'Pending';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 4}],
+    "fixed": {
+      "src/new.ts": "import type { Progress } from './progress';\nexport function badgePercent(progress: Progress) {\n  const { percent: value } = progress;\n  return value ?? 'Pending';\n}\n"
+    },
+    "note": "分割代入で別名を付けた進捗率でも 0 と未設定を区別する。"
+  },
+  {
+    "name": "optional-number-zero-index",
+    "files": {
+      "src/tabs.ts": "export interface Tabs {\n  selectedIndex?: number;\n}\n",
+      "src/selection.ts": "import type { Tabs } from './tabs';\nexport function selectedTab(tabs: Tabs) {\n  if (tabs.selectedIndex === undefined) return 'None';\n  return String(tabs.selectedIndex + 1);\n}\nexport function selectedPanel(tabs: Tabs) {\n  if (tabs.selectedIndex === undefined) return 'None';\n  return String(tabs.selectedIndex + 1);\n}\n",
+      "src/new.ts": "import type { Tabs } from './tabs';\n\nexport function selectionSummary(state: Tabs) {\n  if (!state.selectedIndex) return 'None';\n  return String(state.selectedIndex + 1);\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [{"file": "src/new.ts", "line": 4}],
+    "fixed": {
+      "src/new.ts": "import type { Tabs } from './tabs';\n\nexport function selectionSummary(state: Tabs) {\n  if (state.selectedIndex === undefined) return 'None';\n  return String(state.selectedIndex + 1);\n}\n"
+    },
+    "note": "インデックス 0 を選択したときは 1 番目のタブとして表示する。"
+  },
+  {
+    "name": "unrelated-declarations-same-field",
+    "files": {
+      "src/models.ts": "export interface ButtonOptions {\n  label?: string;\n}\nexport interface AxisOptions {\n  label?: string;\n}\n",
+      "src/buttons.ts": "import type { ButtonOptions } from './models';\nexport function primary(options: ButtonOptions) {\n  return options.label || 'Continue';\n}\nexport function secondary(options: ButtonOptions) {\n  return options.label || 'Cancel';\n}\n",
+      "src/new.ts": "import type { AxisOptions } from './models';\nexport function axisCaption(options: AxisOptions) {\n  return options.label ?? 'Count';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "ボタンと軸のラベルは名前も型の構造も同じだが宣言が異なる。"
+  },
+  {
+    "name": "equivalent-nullish-ternary",
+    "files": {
+      "src/tile.ts": "export type Tile = {\n  padding?: number | null;\n};\n",
+      "src/styles.ts": "import type { Tile } from './tile';\nexport function horizontal(tile: Tile) {\n  return tile.padding ?? 4;\n}\nexport function vertical(tile: Tile) {\n  return tile.padding ?? 4;\n}\n",
+      "src/new.ts": "import type { Tile } from './tile';\nexport function inset(tile: Tile) {\n  return tile.padding != null ? tile.padding : 4;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "三項演算子でも null と undefined だけを補い、0 は維持する。"
+  },
+  {
+    "name": "equivalent-empty-label",
+    "files": {
+      "src/page.ts": "export interface Page {\n  heading?: string;\n}\n",
+      "src/headings.ts": "import type { Page } from './page';\nexport function heading(page: Page) {\n  return page.heading || 'Overview';\n}\nexport function tocEntry(page: Page) {\n  return page.heading || 'Overview';\n}\n",
+      "src/new.ts": "import type { Page } from './page';\nexport function breadcrumb(page: Page) {\n  return page.heading ? page.heading : 'Overview';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "空文字と未設定のどちらにも既存の見出しと同じ代替文言を返す。"
+  },
+  {
+    "name": "literal-type-excludes-empty",
+    "files": {
+      "src/panel.ts": "export interface Panel {\n  size: 'small' | 'large' | null;\n}\n",
+      "src/panels.ts": "import type { Panel } from './panel';\nexport function leftSize(panel: Panel) {\n  return panel.size ?? 'small';\n}\nexport function rightSize(panel: Panel) {\n  return panel.size ?? 'small';\n}\n",
+      "src/new.ts": "import type { Panel } from './panel';\nexport function floatingSize(panel: Panel) {\n  return panel.size || 'small';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "許可されたサイズの文字列に空文字はないため演算子による差が生じない。"
+  },
+  {
+    "name": "zero-handled-before-fallback",
+    "files": {
+      "src/counter.ts": "export interface Counter {\n  value?: number;\n}\n",
+      "src/labels.ts": "import type { Counter } from './counter';\nexport function listCount(counter: Counter) {\n  return counter.value ?? 'Unknown';\n}\nexport function detailCount(counter: Counter) {\n  return counter.value ?? 'Unknown';\n}\n",
+      "src/new.ts": "import type { Counter } from './counter';\nexport function compactCount(counter: Counter) {\n  if (counter.value === 0) return 0;\n  if (Number.isNaN(counter.value)) return counter.value;\n  return counter.value || 'Unknown';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "0 と NaN は先に返しており、残りの値では既存の表示と一致する。"
+  },
+  {
+    "name": "empty-string-handled-before-nullish",
+    "files": {
+      "src/product.ts": "export type Product = {\n  name: string | null;\n};\n",
+      "src/names.ts": "import type { Product } from './product';\nexport function rowName(item: Product) {\n  return item.name || 'Unnamed';\n}\nexport function tagName(item: Product) {\n  return item.name || 'Unnamed';\n}\n",
+      "src/new.ts": "import type { Product } from './product';\nexport function tileName(item: Product) {\n  if (item.name === '') return 'Unnamed';\n  return item.name ?? 'Unnamed';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "空文字の場合は先に既定名を返している。"
+  },
+  {
+    "name": "no-consistent-fallback",
+    "files": {
+      "src/banner.ts": "export type Banner = {\n  text?: string;\n};\n",
+      "src/banners.ts": "import type { Banner } from './banner';\nexport function printText(banner: Banner) {\n  return banner.text ?? 'Welcome';\n}\nexport function screenText(banner: Banner) {\n  return banner.text || 'Welcome';\n}\n",
+      "src/new.ts": "import type { Banner } from './banner';\nexport function previewText(banner: Banner) {\n  return banner.text ?? 'Welcome';\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "既存の二つの表示で空文字の扱いが一致していない。"
+  },
+  {
+    "name": "same-guard-renamed-parameter",
+    "files": {
+      "src/post.ts": "export interface Post {\n  summary?: string | null;\n}\n",
+      "src/previews.ts": "import type { Post } from './post';\nexport function cardSummary(post: Post) {\n  if (!post.summary) return 'No summary';\n  return post.summary;\n}\nexport function feedSummary(post: Post) {\n  if (!post.summary) return 'No summary';\n  return post.summary;\n}\n",
+      "src/new.ts": "import type { Post } from './post';\nexport function printSummary(entry: Post) {\n  if (!entry.summary) return 'No summary';\n  return entry.summary;\n}\n"
+    },
+    "changed": ["src/new.ts"],
+    "expected": [],
+    "fixed": {},
+    "note": "引数名だけが異なり、空文字と未設定を同じ方法で扱う。"
+  }
+]

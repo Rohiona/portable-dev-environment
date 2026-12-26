@@ -28,6 +28,7 @@
 |---|---|---|---|---|
 | `architecture-check` | スキル | TypeScript・JavaScript の依存・配置・責務を検査し、新しく増えた違反を調べる | Python 3.10 以上、Node.js 22.5 以上、npm、Git | なし |
 | `codex` | スキル | Codex CLI にコード生成・編集・レビューを任せる | `codex` | なし |
+| `pr-review` | スキルと CLI | PR やローカル差分の対話レビューとコメント案の保存 | Python 3.10 以上、Node.js 20 以上、npm、uv または pip、Git、rg、GitHub なら gh | [専用の導入手順](skills/pr-review/references/setup.md) を使う |
 | `local-diff` | スキル | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出す | `node` | CLAUDE.md の「差分の URL」の節を入れると、ファイルを変えるたびに使われる |
 | `memory` | スキル | セッションをまたいで記録し、意味の近さで探す（SQLite + ChromaDB） | `uv`、`python3` | なし |
 | `pr-adr-comments` | スキル | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `gh` | なし |
@@ -62,8 +63,11 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 | スキル | Codex 用のリンク先 |
 |---|---|
 | `architecture-check` | `~/.agents/skills/architecture-check` |
+| `pr-review` | `~/.codex/skills/pr-review` |
 | `worktree` | `~/.agents/skills/worktree` |
 | `pr-adr-comments` | `~/.codex/skills/pr-adr-comments` |
+
+`pr-review` を選んだら、リポジトリのルートで `python3 skills/pr-review/scripts/install.py --codex` を実行する。Claude Code にも入れるときは `--claude` を足す。依存ライブラリと `~/.local/bin/pr-review` のリンクも入る。レビューの記録とプロジェクト別の設定はリポジトリの外に置く。詳しくは[導入と移行](skills/pr-review/references/setup.md)を参照する。
 
 `architecture-check` を選んだら、`<repo>/skills/architecture-check` で `npm ci --ignore-scripts --no-audit --no-fund` と `npm test` を実行する。全ワークツリーで共有する個人設定と基準はリポジトリの外に置く。[登録先の確認と書き込み保護の手順](skills/architecture-check/references/protection.md) に従う。自動で検査する場合は [コミット前と push 前の接続手順](skills/architecture-check/references/git-hooks.md) を参照する。未登録のリポジトリでは `--config` で個人用ファイルを指定できる。
 

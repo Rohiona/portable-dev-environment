@@ -1,0 +1,13 @@
+/.deps/
+/node_modules/
+/runs/
+/trials/
+/records/
+/fixtures/
+/evidence/
+/artifacts/
+*.log
+*.jsonl
+__pycache__/
+.pytest_cache/
+*.py[co]

@@ -9,6 +9,7 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 | `skills/architecture-check` | TypeScript・JavaScript の依存方向・配置・責務を検査し、ベースラインや Git の分岐点から増えた違反を報告する | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `skills/codex` | Codex CLI にコード生成・編集・レビューを任せるスキル | `~/.claude/skills/` |
 | `skills/graphviz-diagram-drawer` | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `~/.claude/skills/` |
+| `skills/pr-review` | 他の人の PR やローカルの差分を調べ、実害と修正の手間を一問ずつ確認して下書きに残す | [導入方法](skills/pr-review/references/setup.md) |
 | `skills/local-diff` | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出すスキル | `~/.claude/skills/` |
 | `skills/memory` | セッションをまたぐ記録と、意味の近さでの検索（SQLite + ChromaDB） | `~/.claude/skills/` |
 | `skills/pr-adr-comments` | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `~/.claude/skills/`（Codex でも使うなら `~/.codex/skills/` にもリンク） |

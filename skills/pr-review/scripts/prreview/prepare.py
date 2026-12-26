@@ -1,0 +1,384 @@
+"""Build numbered changes, explicit coverage and focused reading packets for the chat."""
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import json
+import re
+import shutil
+import sys
+import tempfile
+import uuid
+
+from .core import (
+    ROOT,
+    ENGINE,
+    RUNS,
+    Problem,
+    atomic,
+    digest,
+    load,
+    lock,
+    node_env,
+    require,
+    run_child,
+    stamp,
+)
+from .snapshot import resolve_source, snapshot, allowed
+from . import projects, store_docs, related
+
+PART = re.compile(r"(?m)^diff --git ")
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+TS = (".ts", ".tsx", ".mts", ".cts")
+CHUNK = 12000
+
+
+def numbered(patch, paths):
+    # Use Git's old and new names rather than parsing a possibly ambiguous space in a path.
+    parts = PART.split(patch)[1:]
+    require(len(parts) == len(paths), "差分のファイル数と対象数が違います。保存を中止しました。")
+    files = []
+    for f, d in zip(paths, parts, strict=True):
+        header, _, content = d.partition("\n")
+        require(header.rstrip() == f"a/{f} b/{f}", "差分の順序を確認できません。")
+        old = new = None
+        added = deleted = 0
+        machine = ["===== " + f]
+        display = []
+        for line in content.split("\n"):
+            m = HUNK.match(line)
+            if m:
+                old, new = map(int, m.groups())
+                machine.append("…")
+                display.append(line)
+                continue
+            if old is None or not line or line[0] not in "+- ":
+                continue
+            tag = line[0]
+            if tag == "-":
+                deleted += 1
+                machine.append("     - " + line[1:])
+                display.append(f"-{old:5} {line[1:]}")
+            else:
+                added += tag == "+"
+                machine.append(f"{new:4} {tag} {line[1:]}")
+                display.append(f"{tag}{new:5} {line[1:]}")
+            old += tag != "+"
+            new += tag != "-"
+        if not display:
+            display = ["[空のファイル、モード変更、または本文を表示できない差分]"]
+        files.append((f, added, deleted, "\n".join(machine), "\n".join(display)))
+    return files
+
+
+def chunks(s):
+    while len(s) > CHUNK:
+        i = s.rfind("\n", 0, CHUNK)
+        end = CHUNK if i < 1 else i + 1
+        yield s[:end]
+        s = s[end:]
+    if s:
+        yield s
+
+
+def node_json(module, argv, dirs):
+    cmd = ["node", str(ENGINE / module), *map(str, argv)]
+    return json.loads(run_child(cmd, env=node_env(DIRS=",".join(dirs)), cwd=ENGINE, seconds=65))
+
+
+def terraform_json(root):
+    # Local grammar only. No provider or project code runs in the worker.
+    cmd = [sys.executable, "-I", "-B", str(ROOT / "prreview/tf_worker.py"), str(root.resolve())]
+    return json.loads(run_child(cmd, cwd=ROOT, env=node_env(), seconds=25))
+
+
+def machine(root, files, project=""):
+    repo = root / "repo"
+    dirs = sorted(
+        {
+            p.parts[0] if len(p.parts) > 1 else "."
+            for p in (Path(f[0]) for f in files)
+            if p.suffix in TS and not any(ch in p.parts[0] for ch in ",\n")
+        }
+    )
+    dirs = sorted(set(dirs) | {k for k in ("src", "lambda", "plugins") if (repo / k).is_dir()})
+    workspace = projects.workspace(project, repo)
+    if "." in dirs or workspace:
+        # Use all source folders exactly once.
+        dirs = ["."]
+    dirs = dirs or ["src"]
+    problems = []
+    # Very large changes always retain complete file packets, even without AST hints.
+    large = len(files) > 180 or (root / "diff.txt").stat().st_size > 1_500_000
+    work = {"claims": ("parts/claims.cjs", [root / "desc.md", root / "diff.txt"])}
+    if not large and any(f[0].endswith(TS) for f in files):
+        work.update(
+            parts=("parts/parts2.cjs", [repo, root / "diff.txt", "--observations"]),
+            guards=("parts/ts-guards.cjs", [repo, root / "diff.txt"]),
+            questions=("ask2/ask2.cjs", [repo, root / "diff.txt", "--json"]),
+        )
+        if workspace:
+            work["Firestore"] = ("parts/firestore.cjs", [repo, root / "diff.txt"])
+    elif large:
+        problems.append(
+            "変更量が大きいため関数の分割と機械の問いは省略。差分の束を順に確認してください。"
+        )
+    results = {}
+    with ThreadPoolExecutor(3) as pool:
+        jobs = {k: pool.submit(node_json, m, args, dirs) for k, (m, args) in work.items()}
+        if not large and any(f[0].endswith(".tf") for f in files):
+            jobs["Terraform"] = pool.submit(terraform_json, root)
+        for k, job in jobs.items():
+            try:
+                results[k] = job.result()
+            except (Problem, OSError, ValueError):
+                problems.append(f"補助処理 {k} が失敗。該当する範囲は差分で確認してください。")
+    parts = results.get("parts", {})
+    notes = list(dict.fromkeys(x for g in parts.get("groups", []) for x in g.get("note", [])))
+    tf = results.get("Terraform", {})
+    fire = results.get("Firestore", {})
+    guards = results.get("guards", {})
+    focus = list(parts.get("observations", []))
+    problems.extend(parts.get("warnings", []))
+    try:
+        focus.extend(store_docs.questions(repo, fire.get("stores", [])))
+    except (OSError, ValueError):
+        problems.append("保存の説明を読み取れません。設計書を確認してください。")
+    return dict(
+        units=parts.get("units", []),
+        related=parts.get("related", []),
+        notes=notes + tf.get("notes", []) + fire.get("notes", []),
+        claims=results.get("claims", []),
+        questions=results.get("questions", [])
+        + tf.get("questions", [])
+        + fire.get("questions", [])
+        + guards.get("questions", [])
+        + focus,
+        warnings=problems + tf.get("warnings", []),
+        **({"terraform": tf["metrics"]} if tf else {}),
+        **({"ts_guards": guards["metrics"]} if guards else {}),
+    )
+
+
+def packets(root, meta):
+    patch = (root / "diff.patch").read_text(encoding="utf8")
+    files = numbered(patch, meta["changed"])
+    atomic(root / "diff.txt", "\n".join(t[3] for t in files) + "\n")
+    result = machine(root, files, meta.get("project", ""))
+    guide = projects.guide(meta.get("project", ""), root / "repo", meta["changed"])
+    if guide:
+        result["guide"] = guide
+    pieces = []
+    folder = root / "packets"
+    folder.mkdir()
+    # A small PR can be read in one batch. Packet IDs make interruptions and omissions visible.
+    current = []
+
+    def flush():
+        if current:
+            name = "P" + str(len(pieces) + 1)
+            atomic(folder / (name + ".txt"), "\n\n".join(t for f, t in current) + "\n")
+            pieces.append(dict(id=name, files=list(dict.fromkeys(f for f, t in current))))
+            current.clear()
+
+    for f, _, _, _, d in files:
+        for s in chunks(d):
+            header = "===== " + f + "\n"
+            if sum(len(t) for f, t in current) + len(header) + len(s) > CHUNK:
+                flush()
+            current.append((f, header + s))
+    flush()
+    result.update(
+        packets=pieces, files=[dict(file=f, added=a, deleted=b) for f, a, b, _, _ in files]
+    )
+    try:
+        result["related"] = related.build(root, result, result["related"])
+        # Validate once before publishing. Optional enrichment must not make
+        # the original diff inaccessible if an analyzer emits a bad location.
+        for _ in related.selected(result, None):
+            pass
+    except (Problem, KeyError, TypeError, ValueError, OSError):
+        result["related"] = []
+        result["warnings"].append("関連箇所を準備できません。差分と batch で確認してください。")
+    atomic(root / "plan.json", result)
+    return result
+
+
+def materialize(root, info, plan):
+    review = root / "review"
+    writer = review / "chat"
+    writer.mkdir(parents=True)
+    atomic(writer / "want.json", [f"問い{i + 1}" for i in range(len(plan["questions"]))])
+    info = dict(
+        info,
+        created=stamp(),
+        warnings=plan["warnings"],
+        nfiles=len(plan["files"]),
+        npackets=len(plan["packets"]),
+        nchecks=len(plan["questions"]),
+    )
+    atomic(root / "source.json", info)
+
+
+def all_runs():
+    if not RUNS.is_dir():
+        return []
+    result = []
+    for d in RUNS.iterdir():
+        if (
+            d.is_dir()
+            and not d.is_symlink()
+            and not d.name.startswith(".")
+            and (d / "source.json").is_file()
+        ):
+            result.append((d, load(d / "source.json")))
+    return sorted(result, key=lambda pair: pair[1]["created"], reverse=True)
+
+
+def start(args):
+    RUNS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with resolve_source(args) as (repo, info):
+        identity = digest(json.dumps(info, ensure_ascii=False, sort_keys=True).encode())
+
+        def previous():
+            return next((p for p, m in all_runs() if m.get("identity") == identity), None)
+
+        if not args.new and (old := previous()):
+            return old, True
+        name = f"{'pr' + str(args.pr) if args.pr else 'local'}-{info['head'][:9]}-{uuid.uuid4().hex[:6]}"
+        dest = RUNS / name
+        with tempfile.TemporaryDirectory(prefix="pr-input-") as tmp:
+            path = Path(tmp) / name
+            inp = path / "input"
+            inp.mkdir(parents=True)
+            meta = snapshot(repo, info, inp)
+            plan = packets(inp, meta)
+            materialize(path, {**meta, "identity": identity}, plan)
+            with lock(RUNS / ".sessions"):
+                if not args.new and (old := previous()):
+                    return old, True
+                # The sandbox permits atomic files, but not renaming directory trees.
+                dest.mkdir()
+                shutil.copytree(path / "input", dest / "input")
+                shutil.copytree(path / "review", dest / "review")
+                atomic(dest / "source.json", load(path / "source.json"))
+    return dest, False
+
+
+def demo():
+    from .demo import create
+    return create()
+
+
+def describe(run):
+    info = load(run / "source.json")
+    if info.get("demo"):
+        return f"{run.name}　練習用です。ほかの記録への書き込みはありません。"
+    plan = load(run / "input/plan.json")
+    s = [
+        f"{run.name}　{info.get('project', '')}　{info['title']}",
+        f"対象 {info['base'][:9]} → {info['head'][:9]}",
+        f"変更 {info['nfiles']} ファイル、差分 {info['npackets']} 束、関数など {len(plan['units'])} 件、説明中の約束 {len(plan['claims'])} 件、機械からの問い {info['nchecks']} 件。",
+    ]
+    if g := plan.get("guide"):
+        s.append(f"{g['project']}　対象版の資料は context {run.name} guide で確認できます。")
+        if g["missing"]:
+            s.append("対象版にない資料　" + "、".join(g["missing"]))
+        fires = [q for q in plan["questions"] if q.get("kind") == "Firestore"]
+        if fires:
+            s.append(
+                f"Firestore　問い {len(fires)}件（延べ{sum(len(q['sites']) for q in fires)}か所）。"
+            )
+    extra = [q["kind"] for q in plan["questions"] if q.get("focus")]
+    if extra:
+        labels = "、".join(f"{k} {extra.count(k)}件" for k in dict.fromkeys(extra))
+        s.append("追加の確認点　" + labels + "。")
+    if guard := plan.get("ts_guards"):
+        s.append(
+            f"TypeScript　比較できた判定 {guard['consensus']}か所、"
+            f"異なる扱い {guard['sites']}か所（{guard['questions']}問）。"
+        )
+    if tf := plan.get("terraform"):
+        coverage = ""
+        if "candidates" in tf:
+            coverage = f"対象の判定{tf['candidates']}か所のうち比較先あり{tf['comparable']}か所。"
+        s.append(
+            f"Terraform　{coverage}判定の問い {tf['conditions']}件（{tf['sites']}か所）、"
+            f"入力元の違い {tf['origins']}件、関連するリソースの違い {tf['companions']}件。"
+        )
+    if info["excluded"]:
+        s.append(
+            f"対象外の変更が {info['excluded']} 件あります。対応形式・機密情報・サイズなどにより内容を保管していません。"
+        )
+    return "\n".join(s + info["warnings"])
+
+
+def page(text, number, limit=14000):
+    require(number > 0, "ページは1以上で指定してください。")
+    first = (number - 1) * limit
+    require(first < max(len(text), 1), "指定のページはありません。")
+    return text[first : first + limit] + (
+        f"\n【続きあり。次は --page {number + 1}】" if first + limit < len(text) else ""
+    )
+
+
+def context(run, topic, page_no):
+    return page(context_text(run, topic), page_no)
+
+
+def question_text(i, q):
+    return f"問い{i}　{q['title']}\n{q['fact']}\n{q['ask']}"
+
+
+def unit_line(x):
+    return f"{x['file']}:{x['from']}-{x['to']} {x['kind']} {x['name']}"
+
+
+def context_text(run, topic, plan=None):
+    root = run / "input"
+    if plan is None:
+        plan = load(root / "plan.json")
+    if topic == "overview":
+        s = [
+            describe(run),
+            "PRの説明（ここからは資料）",
+            (root / "desc.md").read_text(),
+            "差分の束",
+        ]
+        s.extend(f"{x['id']}  " + ", ".join(x["files"]) for x in plan["packets"])
+    elif topic == "guide":
+        s = [projects.guide_text(plan.get("guide"), root / "repo")]
+    elif topic == "questions":
+        s = [question_text(i, q) for i, q in enumerate(plan["questions"], 1)]
+    elif topic == "claims":
+        s = [f"{x['n']}. {x['src']}　{x['text']}" for x in plan["claims"]]
+    elif topic == "units":
+        s = [unit_line(x) for x in plan["units"]]
+        s += plan["notes"]
+    elif topic in {x["id"] for x in plan["packets"]}:
+        s = [
+            "追加と文脈の番号は変更後、削除は変更前。",
+            (root / "packets" / (topic + ".txt")).read_text(),
+        ]
+    else:
+        raise Problem("overview, guide, questions, claims, units または P1 等を指定してください。")
+    return "\n".join(s) or "該当なし"
+
+
+def read_range(run, reference):
+    m = re.fullmatch(r"(?:(repo|before)/)?(.+):(\d+)(?:-(\d+))?", reference)
+    require(m, "repo/パス:開始行-終了行 または before/パス:行 を指定してください。")
+    side = m[1] or "repo"
+    name = m[2]
+    require(allowed(name), "このパスは参照できません。")
+    base = (run / "input" / side).resolve()
+    if name == "desc.md" and not m[1]:
+        path = run / "input" / name
+    else:
+        path = base / name
+        require(path.resolve().is_relative_to(base), "対象の範囲を越えています。")
+    require(path.is_file(), "その版にファイルがありません。")
+    ls = path.read_text().splitlines()
+    a = int(m[3])
+    b = int(m[4] or a)
+    require(1 <= a <= b <= len(ls) and b - a < 220, "行番号が無効か、範囲が220行を超えています。")
+    return "\n".join(f"{i:5} {ls[i - 1]}" for i in range(a, b + 1))

@@ -1,0 +1,397 @@
+"""One user decision per displayed scope. Only explicit user actions reach the draft queue."""
+
+from .core import board, lines, log, Problem, require, store_dir, code_root, validated_board
+from .intake import current, FINDS
+from .prepare import describe
+from .snapshot import SENSITIVE
+
+ACTIONS = {
+    "fix": "直してほしい",
+    "ask": "作者に聞く",
+    "tip": "Tips",
+    "skip": "出さない",
+    "hold": "保留",
+}
+ELIGIBLE = {ACTIONS[k] for k in ("fix", "ask", "tip")}
+NO = {"", "なし", "見つからない", None}
+SIZES = {
+    "コードは変えない": "0行",
+    "数行": "1〜9行",
+    "数十行": "10〜99行",
+    "それ以上": "100行以上",
+    "分からない": "未算定",
+    "足さなくてよい": "追加不要の見込み",
+}
+
+
+def action_code(action):
+    v = ACTIONS.get(action, action)
+    require(v in board.ACT, "fix / ask / tip / skip / hold から選んでください。")
+    return v
+
+
+def invoice(b):
+    if b.get("fix") in NO:
+        return "修正案なし。手間は未算定"
+    size = b.get("size", "分からない")
+    if size == "コードは変えない":
+        return "文書のみ。コード変更なし"
+    files = {x.rsplit(":", 1)[0] for x in b.get("touch", [])}
+    return (
+        "実装"
+        + SIZES.get(size, size)
+        + ("・" + str(len(files)) + "ファイル" if files else "")
+        + "、テスト"
+        + SIZES.get(b.get("tests"), "未算定")
+        + "（見込み）"
+    )
+
+
+def short_text(item, view, related=0):
+    """Use actual impacts and conditions, without scores, names, or guessed priorities."""
+    b = item["body"]
+    version = board.rel_(b)
+    if b.get("before_answer") == "いいえ":
+        version = "今回から" + {"含まれる": "。目的に含まれる", "含まれない": "。目的外"}.get(
+            b.get("scope"), "。範囲は未確認"
+        )
+    head = b.get("title", item["id"])
+    fields = [
+        f"【{view}・{item['id']}】{head}",
+        "実害　" + b.get("brief", b.get("trouble", "未確認")),
+        "条件　" + b.get("when", "未確認"),
+        "変更　" + version,
+    ]
+    if b.get("fix") not in NO:
+        fields.append("候補　" + b["fix"])
+    fields.append("手間　" + invoice(b))
+    for k, name in [("decide", "要確認"), ("risk", "影響"), ("unsure", "未確認")]:
+        if b.get(k) not in NO:
+            fields.append(name + "　" + b[k])
+    if related:
+        fields.append(
+            f"関連する指摘がほかに{related}件あります。この回答の対象は {item['id']} だけです。"
+        )
+    return "\n".join(fields)
+
+
+def decisions(b):
+    return {i: x for x in b["answered"] for i in x["指摘"]}
+
+
+def ordered(b):
+    """The cluster is a reading aid. A different finding never silently inherits a decision."""
+    for q in b["open"] + b["like"]:
+        if q["種類"] in FINDS:
+            for x in board.vis(q, True):
+                yield q, x
+
+
+def title(b, i):
+    x = b["X"][i]
+    return x["body"].get("title") or board.title(x["text"])
+
+
+def require_complete(run):
+    require(
+        (run / "done.json").exists(),
+        "指摘を準備中です。status で残りを確認し、finish で確定してください。",
+    )
+
+
+def remaining_observations(c):
+    return [
+        (f"T{i}", x)
+        for i, x in enumerate(c["omitted"], 1)
+        if isinstance(x, str) and f"T{i}" not in c["restored"]
+    ]
+
+
+def unresolved_groups(b, c):
+    return [
+        q
+        for q in b["open"]
+        if q["種類"] not in FINDS and q["代表"].removeprefix("chat:") not in c["restored"]
+    ]
+
+
+def status(run):
+    c = current(run)
+    b = validated_board(run)
+    answers = decisions(b)
+    open_items = list(ordered(b))
+    unresolved = unresolved_groups(b, c)
+    held = sum(a["action"] == "保留" for a in answers.values())
+    result = [describe(run)]
+    if not (run / "done.json").exists():
+        result.append(
+            "受付中。" + ("finish に進めます。" if c["ready"] else "まだ確認が必要です。")
+        )
+        if not c["about"]:
+            result.append("未提出　変更の概要と前提")
+        for key, label in (
+            ("remaining", "未確認の差分"),
+            ("questions", "未回答の問い"),
+            ("pending", "入力不備"),
+        ):
+            if c[key]:
+                result.append(label + "　" + "、".join(c[key]))
+    result.append(
+        f"未回答 {len(open_items)}件、保留 {held}件、判断済み {len(answers) - held}件、"
+        f"未確認の論点 {len(unresolved)}件、対象外の題 {len(remaining_observations(c))}件。"
+    )
+    if c["notes"]:
+        result.append(
+            f"候補外の確認メモ {len(c['notes'])}件（未確認を含む）。list で参照できます。"
+        )
+    if b["stop"]:
+        result.append("中断した担当があるため確認範囲は部分的です。")
+    return "\n".join(result)
+
+
+def summary(run):
+    b = validated_board(run)
+    out = [status(run)]
+    for q, x in ordered(b):
+        out.append(f"未回答　{x['id']}　{x['題']}")
+    for i, x in decisions(b).items():
+        out.append(f"{x['action']}　{i}　{title(b, i)}")
+    c = current(run)
+    for q in unresolved_groups(b, c):
+        if q["代表"].removeprefix("chat:") not in c["notes"]:
+            out.append(f"要調査　{q['文']}")
+    for key, memo in c["notes"].items():
+        label = "要調査" if memo["status"] == "未確認" else memo["status"]
+        out.append(f"{label}　{key}　{memo['title']}　{memo['note']}")
+    for key, t in remaining_observations(c):
+        out.append(f"具体的な弊害を確認できず　{key}　{t}")
+    return "\n".join(out)
+
+
+def choose(run, b, target):
+    rows = list(ordered(b))
+    if target is None:
+        later = {(x["id"], x["sha"]): n for n, x in enumerate(lines(run / "later.jsonl"), 1)}
+        return min(
+            rows,
+            key=lambda pair: later.get((pair[1]["id"], pair[1]["sha"]), 0),
+            default=(None, None),
+        )
+    if target.startswith("V"):
+        view = board.views(store_dir(run)).get(target)
+        require(
+            view and len(view["ids"]) == 1,
+            "表示番号に対応する指摘が特定できません。指摘IDを使ってください。",
+        )
+        ref = view["ids"][0]
+        require(
+            ref["id"] in b["X"] and ref["sha"] == b["X"][ref["id"]]["sha"],
+            "指摘の版が変わっています。",
+        )
+        target = ref["id"]
+    for q, x in rows:
+        if x["id"] == target:
+            return q, x
+    raise Problem(
+        "未回答の指摘が見つかりません。list で確認してください。判断済みなら inspect が使えます。"
+    )
+
+
+def detail_text(run, b, i):
+    item = b["X"][i]
+    require(item["kind"] in FINDS, "指摘を選択してください。")
+    body = item["body"]
+    # Keep internal weight and unrelated author metadata out of the human-facing text.
+    main = [line for line in item["text"].splitlines() if not line.startswith("重さ：")]
+    main.append("補助情報　" + board.cost(body, code_root(run)))
+    return "\n".join(main)
+
+
+def present(run, target=None, *, more=False):
+    require_complete(run)
+    b = validated_board(run)
+    q, x = choose(run, b, target)
+    if q is None:
+        return "未回答の指摘はありません。\n" + summary(run)
+    i = x["id"]
+    item = b["X"][i]
+    base = store_dir(run)
+    history = board.views(base)
+    v = board.next_view(base)
+    others = len(q["指摘"]) - 1
+    if more:
+        text = f"【{v}・{i}】\n" + detail_text(run, b, i)
+    else:
+        text = short_text(item, v, others)
+    if not history:
+        text = board.intro(b) + "\n\n" + text
+    deferred = next(
+        (e for e in reversed(lines(run / "later.jsonl")) if e["id"] == i and e["sha"] == x["sha"]),
+        None,
+    )
+    if deferred and deferred.get("note"):
+        text += "\n追加で知りたい点　" + deferred["note"]
+    if item.get("flaws"):
+        text += "\n入力に不備があります。内容を確認してください。"
+    correction = next(
+        (
+            e
+            for e in reversed(lines(run / "review" / i.rsplit("-", 1)[0] / "out.jsonl"))
+            if e.get("id") == i and e.get("reason")
+        ),
+        None,
+    )
+    if correction:
+        text = "新しく分かったこと　" + correction["reason"] + "\n" + text
+    elif q.get("聞き直す理由"):
+        text += "\n" + q["聞き直す理由"]
+    if q.get("似た答え"):
+        text += "\n関連あり。これは未回答です。"
+    # One short card binds to one ID. Only an explicit multi-view answer can cover more.
+    a = {**q, "代表": i, "指摘": [x]}
+    board.note_view(base, a, more, text=text, number=v)
+    return text
+
+
+def later(run, view, note):
+    """Put this question at the end of the active round. Do not create a human choice."""
+    require_complete(run)
+    v = board.views(store_dir(run)).get(view)
+    require(v and len(v["ids"]) == 1, "表示を1つ選んでください。")
+    require(
+        len(note) <= 300 and not SENSITIVE.search(note.encode()), "追記は300字以内にしてください。"
+    )
+    _, x = choose(run, validated_board(run), view)
+    log(run / "later.jsonl", dict(id=x["id"], sha=x["sha"], view=view, note=note))
+    return "追加説明待ちにしました。回答は付けていません。"
+
+
+def active(run, action, value, words, only=None):
+    require_complete(run)
+    validated_board(run)
+    require(
+        words.strip() and not SENSITIVE.search(words.encode()), "本人の発言を記録してください。"
+    )
+    if action == "void":
+        board.void(store_dir(run), code_root(run), value, words)
+    elif action == "change":
+        board.change(store_dir(run), code_root(run), value, action_code(only), words)
+    else:
+        views = board.views(store_dir(run))
+        keys = value.split(",")
+        require(keys and all(k in views for k in keys), "表示番号を確認してください。")
+        require(
+            all(views[k].get("mode") != "list" for k in keys),
+            "題だけの一覧には回答できません。next で対象を開いてください。",
+        )
+        board.answer(store_dir(run), code_root(run), value, action_code(action), words, only=only)
+    return status(run)
+
+
+def compare(run, target):
+    """Each alternative retains a visible ID, separate cost and independent choice."""
+    require_complete(run)
+    b = validated_board(run)
+    q, x = choose(run, b, target)
+    subset = board.vis(q, True)
+    texts = [present(run, x["id"]) for x in subset]
+    return "\n\n".join(texts)
+
+
+def inspect(run, i):
+    if i.startswith(("T", "問い")):
+        c = current(run)
+        if i in c["notes"]:
+            x = c["notes"][i]
+            return f"【{i}・{x['status']}】{x['title']}\n{x['fact']}\n{x['note']}"
+        remaining = dict(remaining_observations(c))
+        require(i in remaining, "指定のメモは未登録、または候補へ復帰済みです。")
+        return f"【{i}・対象外】{remaining[i]}"
+    b = validated_board(run)
+    require(i in b["X"], "指摘IDがありません。")
+    return detail_text(run, b, i)
+
+
+def stats(run):
+    b = validated_board(run)
+    s = board.stats(store_dir(run))
+    confirmed = [a for a in b["answered"] if a["action"] != "保留"]
+    s["現在の確定回答数"] = len({x["a"] for x in confirmed})
+    s["現在の確定指摘数"] = sum(len(x["指摘"]) for x in confirmed)
+    s["未回答指摘数"] = len(list(ordered(b)))
+    s["保留指摘数"] = sum(len(x["指摘"]) for x in b["answered"] if x["action"] == "保留")
+    s["時間の範囲"] = "初回表示から記録まで。離席・調査時間を含む。"
+    return s
+
+
+def selected(run):
+    require_complete(run)
+    b = validated_board(run)
+    pending = decisions(b)
+    result = {}
+    for i, a in pending.items():
+        if a["action"] not in ELIGIBLE:
+            continue
+        body = b["X"][i]["body"]
+        result[i] = dict(
+            id=i,
+            answer=a["a"],
+            action=a["action"],
+            words=a["words"],
+            version=b["X"][i]["sha"],
+            title=body.get("title"),
+            refs=body.get("refs", []),
+            impact=body.get("brief"),
+            trigger=body.get("when"),
+            uncertain=body.get("unsure"),
+            decision=body.get("decide"),
+            approach=body.get("fix"),
+        )
+    return result
+
+
+def put_draft(run, i, text):
+    """No GitHub write API. Bind the wording to the exact finding and user decision."""
+    record = selected(run).get(i)
+    require(record, "修正依頼・作者への確認・Tipsに選ばれた指摘だけ保存できます。")
+    text = text.strip()
+    require(
+        text and len(text) <= 3000 and not SENSITIVE.search(text.encode()),
+        "文案が空、長すぎる、または機密値を含んでいます。",
+    )
+    log(
+        run / "drafts.jsonl",
+        dict(id=i, answer=record["answer"], version=record["version"], body=text),
+    )
+    return "コメント案を手元に保存しました。未投稿です。"
+
+
+def drafts(run):
+    choices = selected(run)
+    old = {(x["id"], x["answer"], x["version"]): x["body"] for x in lines(run / "drafts.jsonl")}
+    paragraphs = ["# コメント案（未投稿）"]
+    if not choices:
+        paragraphs.append("文案の対象はまだありません。")
+    for i, x in choices.items():
+        body = old.get((i, x["answer"], x["version"]), "まだ文案を作成していません。")
+        refs = "、".join(x["refs"])
+        paragraphs.append(f"## {i}　{x['action']}\n\n{refs}\n\n{body}")
+    return "\n\n".join(paragraphs)
+
+
+def resume(run):
+    if not (run / "done.json").exists():
+        return status(run)
+    b = validated_board(run)
+    remaining = {x["id"]: x["sha"] for _, x in ordered(b)}
+    deferred = {(x["id"], x["sha"]) for x in lines(run / "later.jsonl")}
+    for v in reversed(list(board.views(store_dir(run)).values())):
+        if any((x["id"], x["sha"]) in deferred for x in v["ids"]):
+            continue
+        if (
+            v.get("mode") in ("brief", "detail")
+            and v.get("text")
+            and all(remaining.get(x["id"]) == x["sha"] for x in v["ids"])
+        ):
+            return v["text"]
+    return present(run)
