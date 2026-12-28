@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 
-from . import inventory
+from . import inventory, react_locks
 from .core import Problem, atomic, digest, require, run_child
 from .inventory import inventory_overview as inventory_overview
 from .inventory import inventory_report as inventory_report
@@ -364,12 +364,18 @@ def copy_blobs(folder, trees, names, out):
                     require(not target.exists(), "同じファイル名が複数あります。")
                     target.write_bytes(data)
                     copied[side][path] = sha.decode()
+            # The temporary Git object store may disappear before a probe. Keep
+            # only resolution metadata, never the lock payload or arbitrary URLs.
+            react = {
+                side: react_locks.collect(items, copied[side], lambda oid, n: _read_blob(g, oid, n))
+                for side, items in trees.items()
+            }
         finally:
             g.stdin.close()
             g.stdout.close()
             g.wait(timeout=5)
     require(g.returncode == 0, "Gitの読み取り中にエラーがありました。")
-    return copied, skipped
+    return copied, skipped, react
 
 
 def snapshot(folder, info, out, *, tracked=None):
@@ -382,7 +388,7 @@ def snapshot(folder, info, out, *, tracked=None):
     names = sorted(a.keys() | b.keys())
     changed = [k for k in names if a.get(k) != b.get(k)]
     require(changed, "指定範囲に変更がありません。")
-    copied, skipped = copy_blobs(folder, {"before": a, "repo": b}, names, out)
+    copied, skipped, react = copy_blobs(folder, {"before": a, "repo": b}, names, out)
     files = [
         f
         for f in changed
@@ -438,8 +444,8 @@ def snapshot(folder, info, out, *, tracked=None):
     atomic(
         out / "inventory.json",
         dict(
-            before=inventory.version(info["base"], a, skipped["before"], changes),
-            repo=inventory.version(info["head"], b, skipped["repo"], changes),
+            before=dict(inventory.version(info["base"], a, skipped["before"], changes), react=react["before"]),
+            repo=dict(inventory.version(info["head"], b, skipped["repo"], changes), react=react["repo"]),
             changes=dict(
                 total=len(changed), included=len(files), excluded=meta["excluded"], ambiguous=ambiguous
             ),

@@ -48,7 +48,7 @@ def invoice(b):
     )
 
 
-def first_text(item, view, related=0):
+def first_text(item, view, related=0, *, comparison_missing=False):
     """Give one decision enough context without opening a second, detailed view."""
     b = item["body"]
     version = board.rel_(b)
@@ -80,7 +80,7 @@ def first_text(item, view, related=0):
             add("今の動き" if item["kind"] == "抜け" else "起きること", sequence)
     add("困ること", b.get("trouble"))
     add("条件", b.get("when"))
-    fields.append("変更　" + version)
+    fields.append(("変更（資料上の見立て）　" if comparison_missing else "変更　") + version)
     add("変更前", b.get("before_why"))
     add("目的との関係", b.get("purpose"))
     add("未決事項", b.get("undecided"))
@@ -293,7 +293,8 @@ def present(run, target=None, *, more=False):
     if more:
         text = f"【{v}・{i}】\n" + detail_text(run, b, i)
     else:
-        text = first_text(item, v, others)
+        text = first_text(item, v, others, comparison_missing=bool(
+            row and row["proof"].get("comparison") == "比較不可"))
         if row:
             text = "検証　" + evidence.show(row) + "\n" + text
     if not history:

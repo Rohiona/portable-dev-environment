@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from . import __version__, dialogue as ui, prepare, intake, bundle, focus, evidence
+from . import __version__, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
 from .core import (
     ROOT,
     RUNS,
@@ -101,10 +101,26 @@ def parser():
         "--finish", action="store_true", help="受理・不足の検査・完了・状態確認をまとめる"
     )
     command("finish", "不足を検査し、レビュー結果を固定")
+    q = command("budget", "検証の準備からの累計時間と本人の続行・中断の判断を管理")
+    q.add_argument(
+        "operation", nargs="?", default="status",
+        choices=("status", "start", "end", "continue", "pause", "resume"),
+    )
+    q.add_argument("words", nargs="?", help="continue / pause / resume の本人の発言")
+    q.add_argument("--tokens", type=int, help="この回の検証の新規入出力の累計（キャッシュを除く）")
+    q = command("usage", "新規入出力の内訳、台本の修正、未確認の件数と理由をJSON表示")
+    q.add_argument("--collect", choices=meter.PROVIDERS, help="専用レビュー1回分の完了ログを標準入力から自動集計")
+    for key, label in usage.REPORTS.items():
+        q.add_argument(
+            "--" + key, type=usage.tokens, metavar="IN/OUT",
+            help=label + "の新規入出力の累計（入力/出力 または 合計、キャッシュ除外）",
+        )
     q = command("evidence", "判断前の検証状況。指摘ID付きなら台本と観測履歴をJSON表示")
     q.add_argument("item", nargs="?")
     q = command("compare-dry", "重複候補の2つの処理に同じ入力を渡す。JSONを標準入力で指定")
     q.add_argument("pair", help="context ID dry の D番号")
+    q = command("ui-preview", "模擬画面で操作を試す。JSONを標準入力で指定")
+    q.add_argument("--full", action="store_true", help="各操作での状態も表示")
     q = command("probe", "固定した方法で問題条件と対照を再実行。台本のJSONは標準入力")
     q.add_argument("item")
     q.add_argument("--replay", action="store_true", help="保存した台本を再使用")
@@ -188,6 +204,25 @@ def history(run, item, folder):
 
 
 def dispatch(args):
+    if hasattr(args, "run"):
+        run = run_dir(args.run)
+        if args.command == "usage" and args.collect:
+            require(all(getattr(args, k) is None for k in usage.REPORTS),
+                    "自動計測と数値の指定を同時には使えません。")
+            require(not sys.stdin.isatty(), "レビューの使用量を標準入力から渡してください。")
+            args.reading = meter.read(args.collect, sys.stdin.buffer)
+
+        def invoke():
+            result = _dispatch(args)
+            if args.command in usage.MATERIALS:
+                usage.material(run, result)
+            return result
+
+        return budget.guard(run, args, invoke)
+    return _dispatch(args)
+
+
+def _dispatch(args):
     c = args.command
     if c == "doctor":
         return doctor()
@@ -208,10 +243,15 @@ def dispatch(args):
         if args.brief or args.focus:
             require(1000 <= args.budget <= 24000, "--budget は1000〜24000で指定してください。")
         run, reused = prepare.start(args)
-        if args.focus and not reused:
-            return run.name + "\n" + focus.render(run, None, 1, args.budget)
-        if args.brief and not reused:
-            return run.name + "\n" + bundle.brief(run, budget=args.budget)
+        if not reused:
+            with lock(run / "review/.budget.lock"):
+                usage.begin(run)
+        if not reused and (args.focus or args.brief):
+            result = (focus.render(run, None, 1, args.budget) if args.focus
+                      else bundle.brief(run, budget=args.budget))
+            with lock(run / "review/.budget.lock"):
+                usage.material(run, result)
+            return run.name + "\n" + result
         return ("同じ版のレビューを再開します。\n" if reused else "") + ui.status(run)
     if c == "demo":
         return ui.status(prepare.demo())
@@ -234,10 +274,13 @@ def dispatch(args):
         return prepare.context(run, args.topic, args.page)
     if c == "compare-dry":
         from .dry import preview
-        return preview(run, args.pair, intake.read_json())
+        return usage.plan(run, c, lambda spec: preview(run, args.pair, spec))
     if c == "read":
         return "\n\n".join(f"{r}\n{prepare.read_range(run, r)}" for r in args.refs)
     with lock(run / "review/.lock"):
+        if c == "ui-preview":
+            from .screen import preview
+            return usage.plan(run, c, lambda spec: preview(run, spec, args.full))
         if c == "history":
             return history(run, args.item, args.repo)
         if c == "status":
@@ -256,8 +299,13 @@ def dispatch(args):
         if c == "evidence":
             return evidence.report(run, validated_board(run), args.item)
         if c == "probe":
-            spec = None if args.replay else intake.read_json()
-            return evidence.record(run, validated_board(run), args.item, spec, replay=args.replay)
+            b = validated_board(run)
+            if args.replay:
+                return evidence.record(run, b, args.item, replay=True)
+            return usage.plan(
+                run, c, lambda spec: evidence.record(run, b, args.item, spec),
+                item=b["X"].get(args.item),
+            )
         if c == "reopen":
             require(args.reason.strip(), "理由を指定してください。")
             return evidence.record(run, validated_board(run), args.item, reopen=args.reason)
