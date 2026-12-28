@@ -1,0 +1,78 @@
+<svg role="img" aria-label="根拠を確認した候補を一問ずつ判断し、修正依頼・質問・Tips だけを下書きにする" width="641pt" height="248pt"
+ viewBox="0.00 0.00 641.00 248.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="decisions-graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 230.48)">
+<title>decisions</title>
+<!-- result -->
+<g id="decisions-node1" class="node">
+<title>result</title>
+<path fill="#e8f1fc" stroke="#8db4da" stroke-width="1.25" d="M293.36,-212.48C293.36,-212.48 144.56,-212.48 144.56,-212.48 138.56,-212.48 132.56,-206.48 132.56,-200.48 132.56,-200.48 132.56,-178.32 132.56,-178.32 132.56,-172.32 138.56,-166.32 144.56,-166.32 144.56,-166.32 293.36,-166.32 293.36,-166.32 299.36,-166.32 305.36,-172.32 305.36,-178.32 305.36,-178.32 305.36,-200.48 305.36,-200.48 305.36,-206.48 299.36,-212.48 293.36,-212.48"/>
+<text xml:space="preserve" text-anchor="start" x="161.58" y="-191.05" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">候補ごとの検証結果</text>
+<text xml:space="preserve" text-anchor="start" x="191.96" y="-178.05" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">evidence</text>
+</g>
+<!-- aside -->
+<g id="decisions-node2" class="node">
+<title>aside</title>
+<path fill="#fff1e7" stroke="#dba275" stroke-width="1.25" d="M193.36,-129.32C193.36,-129.32 44.56,-129.32 44.56,-129.32 38.56,-129.32 32.56,-123.32 32.56,-117.32 32.56,-117.32 32.56,-95.16 32.56,-95.16 32.56,-89.16 38.56,-83.16 44.56,-83.16 44.56,-83.16 193.36,-83.16 193.36,-83.16 199.36,-83.16 205.36,-89.16 205.36,-95.16 205.36,-95.16 205.36,-117.32 205.36,-117.32 205.36,-123.32 199.36,-129.32 193.36,-129.32"/>
+<text xml:space="preserve" text-anchor="start" x="67.96" y="-107.89" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">未確認・反証済み</text>
+<text xml:space="preserve" text-anchor="start" x="67.96" y="-94.89" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">理由を一覧に残す</text>
+</g>
+<!-- result&#45;&gt;aside -->
+<g id="decisions-edge1" class="edge">
+<title>result&#45;&gt;aside</title>
+<path fill="none" stroke="#647a8e" d="M191.1,-165.79C179.29,-156.21 165.42,-144.94 153,-134.87"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="154.82,-133.19 147.84,-130.68 151.73,-136.99 154.82,-133.19"/>
+</g>
+<!-- ask -->
+<g id="decisions-node3" class="node">
+<title>ask</title>
+<path fill="#e0f2f0" stroke="#38998f" stroke-width="1.25" d="M393.36,-129.32C393.36,-129.32 244.56,-129.32 244.56,-129.32 238.56,-129.32 232.56,-123.32 232.56,-117.32 232.56,-117.32 232.56,-95.16 232.56,-95.16 232.56,-89.16 238.56,-83.16 244.56,-83.16 244.56,-83.16 393.36,-83.16 393.36,-83.16 399.36,-83.16 405.36,-89.16 405.36,-95.16 405.36,-95.16 405.36,-117.32 405.36,-117.32 405.36,-123.32 399.36,-129.32 393.36,-129.32"/>
+<text xml:space="preserve" text-anchor="start" x="261.58" y="-107.89" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">根拠を確認した候補</text>
+<text xml:space="preserve" text-anchor="start" x="255.21" y="-94.89" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">人が一問ずつ判断する</text>
+</g>
+<!-- result&#45;&gt;ask -->
+<g id="decisions-edge2" class="edge">
+<title>result&#45;&gt;ask</title>
+<path fill="none" stroke="#647a8e" d="M246.82,-165.79C258.63,-156.21 272.5,-144.94 284.92,-134.87"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="286.19,-136.99 290.08,-130.68 283.1,-133.19 286.19,-136.99"/>
+</g>
+<!-- draft -->
+<g id="decisions-node4" class="node">
+<title>draft</title>
+<path fill="#e5f2e8" stroke="#83aa8b" stroke-width="1.25" d="M193.92,-46.16C193.92,-46.16 12,-46.16 12,-46.16 6,-46.16 0,-40.16 0,-34.16 0,-34.16 0,-12 0,-12 0,-6 6,0 12,0 12,0 193.92,0 193.92,0 199.92,0 205.92,-6 205.92,-12 205.92,-12 205.92,-34.16 205.92,-34.16 205.92,-40.16 199.92,-46.16 193.92,-46.16"/>
+<text xml:space="preserve" text-anchor="start" x="12.96" y="-24.73" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">修正を依頼・作者に確認・Tips</text>
+<text xml:space="preserve" text-anchor="start" x="32.83" y="-11.73" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">コメント案を手元に保存</text>
+</g>
+<!-- ask&#45;&gt;draft -->
+<g id="decisions-edge3" class="edge">
+<title>ask&#45;&gt;draft</title>
+<path fill="none" stroke="#647a8e" d="M258.79,-82.63C231.52,-72.39 199.15,-60.22 171,-49.65"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="172.01,-47.41 164.6,-47.24 170.29,-51.99 172.01,-47.41"/>
+</g>
+<!-- pass -->
+<g id="decisions-node5" class="node">
+<title>pass</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M393.36,-46.16C393.36,-46.16 244.56,-46.16 244.56,-46.16 238.56,-46.16 232.56,-40.16 232.56,-34.16 232.56,-34.16 232.56,-12 232.56,-12 232.56,-6 238.56,0 244.56,0 244.56,0 393.36,0 393.36,0 399.36,0 405.36,-6 405.36,-12 405.36,-12 405.36,-34.16 405.36,-34.16 405.36,-40.16 399.36,-46.16 393.36,-46.16"/>
+<text xml:space="preserve" text-anchor="start" x="280.71" y="-24.73" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">見送る・保留</text>
+<text xml:space="preserve" text-anchor="start" x="274.33" y="-11.73" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">判断だけを記録</text>
+</g>
+<!-- ask&#45;&gt;pass -->
+<g id="decisions-edge4" class="edge">
+<title>ask&#45;&gt;pass</title>
+<path fill="none" stroke="#647a8e" d="M318.96,-82.63C318.96,-74.1 318.96,-64.24 318.96,-55.08"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="321.41,-55.08 318.96,-48.08 316.51,-55.08 321.41,-55.08"/>
+</g>
+<!-- more -->
+<g id="decisions-node6" class="node">
+<title>more</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M593.36,-46.16C593.36,-46.16 444.56,-46.16 444.56,-46.16 438.56,-46.16 432.56,-40.16 432.56,-34.16 432.56,-34.16 432.56,-12 432.56,-12 432.56,-6 438.56,0 444.56,0 444.56,0 593.36,0 593.36,0 599.36,0 605.36,-6 605.36,-12 605.36,-12 605.36,-34.16 605.36,-34.16 605.36,-40.16 599.36,-46.16 593.36,-46.16"/>
+<text xml:space="preserve" text-anchor="start" x="474.34" y="-24.73" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">もっと知りたい</text>
+<text xml:space="preserve" text-anchor="start" x="455.59" y="-11.73" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">補足を読んで再び判断</text>
+</g>
+<!-- ask&#45;&gt;more -->
+<g id="decisions-edge5" class="edge">
+<title>ask&#45;&gt;more</title>
+<path fill="none" stroke="#647a8e" d="M374.67,-82.63C399.81,-72.43 429.64,-60.33 455.63,-49.78"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="456.23,-52.18 461.8,-47.28 454.39,-47.64 456.23,-52.18"/>
+</g>
+</g>
+</svg>

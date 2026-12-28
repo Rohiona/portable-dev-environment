@@ -1,0 +1,55 @@
+<svg role="img" aria-label="在庫数が 0 のとき、一覧と詳細は 0 を返し、変更した商品カードだけが 10 を返す" width="603pt" height="219pt"
+ viewBox="0.00 0.00 603.00 219.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="quantity-graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 201.21)">
+<title>quantity</title>
+<!-- source -->
+<g id="quantity-node1" class="node">
+<title>source</title>
+<path fill="#e8f1fc" stroke="#8db4da" stroke-width="1.25" d="M357.36,-183.21C357.36,-183.21 210,-183.21 210,-183.21 204,-183.21 198,-177.21 198,-171.21 198,-171.21 198,-149.05 198,-149.05 198,-143.05 204,-137.05 210,-137.05 210,-137.05 357.36,-137.05 357.36,-137.05 363.36,-137.05 369.36,-143.05 369.36,-149.05 369.36,-149.05 369.36,-171.21 369.36,-171.21 369.36,-177.21 363.36,-183.21 357.36,-183.21"/>
+<text xml:space="preserve" text-anchor="start" x="232.68" y="-161.78" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">同じ商品の在庫数</text>
+<text xml:space="preserve" text-anchor="start" x="223.68" y="-148.78" font-family="Noto Sans CJK JP" font-size="13.00" fill="#19334d">Product.quantity = 0</text>
+</g>
+<!-- list -->
+<g id="quantity-node2" class="node">
+<title>list</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M159.36,-100.05C159.36,-100.05 12,-100.05 12,-100.05 6,-100.05 0,-94.05 0,-88.05 0,-88.05 0,-12 0,-12 0,-6 6,0 12,0 12,0 159.36,0 159.36,0 165.36,0 171.36,-6 171.36,-12 171.36,-12 171.36,-88.05 171.36,-88.05 171.36,-94.05 165.36,-100.05 159.36,-100.05"/>
+<text xml:space="preserve" text-anchor="start" x="60.18" y="-71.62" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">商品一覧</text>
+<text xml:space="preserve" text-anchor="start" x="25.68" y="-46.97" font-family="monospace" font-size="13.00" fill="#19334d">a.quantity ?? 10</text>
+<text xml:space="preserve" text-anchor="start" x="55.31" y="-20.02" font-family="Noto Sans CJK JP" font-weight="bold" font-size="16.00" fill="#19334d">0 を返す</text>
+</g>
+<!-- source&#45;&gt;list -->
+<g id="quantity-edge1" class="edge">
+<title>source&#45;&gt;list</title>
+<path fill="none" stroke="#647a8e" d="M242.17,-136.46C223.65,-126.35 201.02,-114 178.79,-101.86"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="180.24,-99.86 172.92,-98.65 177.89,-104.16 180.24,-99.86"/>
+</g>
+<!-- detail -->
+<g id="quantity-node3" class="node">
+<title>detail</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M357.36,-100.05C357.36,-100.05 210,-100.05 210,-100.05 204,-100.05 198,-94.05 198,-88.05 198,-88.05 198,-12 198,-12 198,-6 204,0 210,0 210,0 357.36,0 357.36,0 363.36,0 369.36,-6 369.36,-12 369.36,-12 369.36,-88.05 369.36,-88.05 369.36,-94.05 363.36,-100.05 357.36,-100.05"/>
+<text xml:space="preserve" text-anchor="start" x="258.18" y="-71.62" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">商品詳細</text>
+<text xml:space="preserve" text-anchor="start" x="223.68" y="-46.97" font-family="monospace" font-size="13.00" fill="#19334d">b.quantity ?? 10</text>
+<text xml:space="preserve" text-anchor="start" x="253.31" y="-20.02" font-family="Noto Sans CJK JP" font-weight="bold" font-size="16.00" fill="#19334d">0 を返す</text>
+</g>
+<!-- source&#45;&gt;detail -->
+<g id="quantity-edge2" class="edge">
+<title>source&#45;&gt;detail</title>
+<path fill="none" stroke="#647a8e" d="M283.68,-136.46C283.68,-128.24 283.68,-118.54 283.68,-108.67"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="286.13,-108.89 283.68,-101.89 281.23,-108.89 286.13,-108.89"/>
+</g>
+<!-- card -->
+<g id="quantity-node4" class="node">
+<title>card</title>
+<path fill="#fff1e7" stroke="#dba275" stroke-width="1.25" d="M555.36,-100.05C555.36,-100.05 408,-100.05 408,-100.05 402,-100.05 396,-94.05 396,-88.05 396,-88.05 396,-12 396,-12 396,-6 402,0 408,0 408,0 555.36,0 555.36,0 561.36,0 567.36,-6 567.36,-12 567.36,-12 567.36,-88.05 567.36,-88.05 567.36,-94.05 561.36,-100.05 555.36,-100.05"/>
+<text xml:space="preserve" text-anchor="start" x="424.31" y="-71.62" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">商品カード（変更）</text>
+<text xml:space="preserve" text-anchor="start" x="421.68" y="-46.97" font-family="monospace" font-size="13.00" fill="#19334d">p.quantity || 10</text>
+<text xml:space="preserve" text-anchor="start" x="446.81" y="-20.02" font-family="Noto Sans CJK JP" font-weight="bold" font-size="16.00" fill="#19334d">10 を返す</text>
+</g>
+<!-- source&#45;&gt;card -->
+<g id="quantity-edge3" class="edge">
+<title>source&#45;&gt;card</title>
+<path fill="none" stroke="#647a8e" d="M325.19,-136.46C343.71,-126.35 366.34,-114 388.57,-101.86"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="389.47,-104.16 394.44,-98.65 387.12,-99.86 389.47,-104.16"/>
+</g>
+</g>
+</svg>

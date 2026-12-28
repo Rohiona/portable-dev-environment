@@ -1,0 +1,17 @@
+// title: 根拠を確認した候補を一問ずつ判断し、修正依頼・質問・Tips だけを下書きにする
+digraph decisions {
+  graph [bgcolor="transparent", rankdir=TB, nodesep=0.38, ranksep=0.52, pad=0.25, splines=polyline];
+  node  [fontname="Noto Sans CJK JP", fontsize=13, margin="0.18,0.14", style="rounded,filled",
+         fontcolor="#19334D", penwidth=1.25];
+  edge  [fontname="Noto Sans CJK JP", fontsize=10, color="#647A8E", fontcolor="#4D6176", arrowsize=0.7];
+
+  node [shape=box, fillcolor="#F3F7FB", color="#C8D6E3", width=2.4];
+  result [label=<<B>候補ごとの検証結果</B><BR/>evidence>, fillcolor="#E8F1FC", color="#8DB4DA"];
+  aside [label=<<B>未確認・反証済み</B><BR/>理由を一覧に残す>, fillcolor="#FFF1E7", color="#DBA275"];
+  ask [label=<<B>根拠を確認した候補</B><BR/>人が一問ずつ判断する>, fillcolor="#E0F2F0", color="#38998F"];
+  draft [label=<<B>修正を依頼・作者に確認・Tips</B><BR/>コメント案を手元に保存>, fillcolor="#E5F2E8", color="#83AA8B"];
+  pass [label=<<B>見送る・保留</B><BR/>判断だけを記録>];
+  more [label=<<B>もっと知りたい</B><BR/>補足を読んで再び判断>];
+  result -> {aside ask};
+  ask -> {draft pass more};
+}

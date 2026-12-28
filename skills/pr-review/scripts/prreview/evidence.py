@@ -22,10 +22,9 @@ DOCUMENT = "資料照合"
 PENDING = "検証前"
 BLOCKED = {PENDING, UNKNOWN, REFUTED}
 GUIDE = "依存と検証方法は references/verification.md を確認してください。"
-USAGE = "3分・新規入出力3万トークン・台本修正2回は進捗確認の目安です。"
 # No shell, arbitrary command, local dependency paths or user-written runner.
 TYPES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
-RUNNERS = {"probe.cjs", "bundle-check.cjs", "compare-functions.cjs", "compare-blocks.cjs"}
+RUNNERS = {"probe.cjs", "bundle-check.cjs", "compare-functions.cjs", "compare-blocks.cjs", "ui-probe.cjs"}
 
 
 class Unavailable(Problem):
@@ -516,6 +515,9 @@ def evaluate(run, info, item, spec, proof):
     if "ci" in spec:
         return lock_control(run, info, tree, item, spec, proof)
     proof["tools"] = versions()
+    if "ui" in spec:
+        from .screen import verify
+        return verify(run, info, tree, item, spec, proof)
     if "build" in spec:
         return bundle(run, info, tree, item, spec, proof)
     return behavior(run, info, tree, item, spec, proof)
@@ -538,6 +540,11 @@ def history(run, board):
         )
         key = e["item"]
         if key in board["X"] and e["sha"] == board["X"][key]["sha"]:
+            if (e["state"] in (PASS, CONDITIONAL) and "ui" in e["plan"]
+                    and not e["proof"].get("repo", {}).get("react")):
+                # Preserve the original log and decisions, but never admit a
+                # legacy screen result as version-matched evidence for a question.
+                e = dict(e, state=UNKNOWN, reason="旧記録は React の版が未照合です。start --new で同じ版を準備してください。")
             latest[key] = e
     return latest
 
@@ -566,11 +573,15 @@ def show(row):
             return t if len(t) <= 70 else t[:69] + "…"
 
         s.append(
-            f"{spec['symbol']}　期待 {short(spec['problem']['expected'])}、"
+            f"{spec.get('symbol',spec.get('observe',''))}　期待 {short(spec['problem']['expected'])}、"
             f"観測 {short(proof['repo']['actual'])}、対照 {short(proof['repo']['control'])}"
         )
     if "comparison" in proof:
         s.append("前後比較 " + proof["comparison"])
+        if "ui" in spec and proof["comparison"] == "比較不可":
+            reason = proof.get("before", {}).get("reason")
+            if reason:
+                s.append("変更前の制約 " + reason[:180])
     return "　".join(s)
 
 
@@ -590,14 +601,8 @@ def report(run, b, key=None):
 
 
 def budget(run):
-    events = [r for r in lines(run / "verification.jsonl") if r["event"] == "probe"]
-    seconds = round(sum(r["ms"] for r in events) / 1000, 2)
-    retries = sum(r["revision"] for r in events)
-    return (
-        f"実行検証のみ {seconds}秒、台本修正 {retries}回。準備時間とLLM使用量は別。"
-        + ("進捗を報告してください。" if seconds >= 180 or retries >= 2 else "")
-        + USAGE
-    )
+    from .budget import summary
+    return summary(run)
 
 
 def record(run, b, key, spec=None, *, replay=False, reopen=None):

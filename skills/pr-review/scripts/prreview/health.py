@@ -9,7 +9,7 @@ from .core import ROOT, RUNS, Problem, board, load, node_env, require, run_child
 def verify():
     home = ROOT.parent
     package = load(home / "package.json")
-    for doc in ("submit", "verification", "structure"):
+    for doc in ("submit", "verification", "structure", "screen", "usage", "trials"):
         require((home / f"references/{doc}.md").is_file(), "提出または検証の書式が見つかりません。")
     for name, expected in package["dependencies"].items():
         manifest = home / "node_modules" / name / "package.json"
@@ -48,8 +48,14 @@ def verify():
         right={"file":"b.ts","name":"g","from":1,"to":1}, cases=[{"args":[1]}]))
     require([test[k][0]["value"] for k in ("left","right")]==[2,3],
             "重複候補の比較処理を起動できません。")
+    screen = runner("ui-probe.cjs", dict(
+        reactVersion=package["dependencies"]["react"],
+        files={"example.tsx":'export default function App(){const [n,set]=React.useState(0);return <button onClick={()=>set(n+1)}>{n}</button>}'},
+        entry="example.tsx",cases=[dict(args=[dict(steps=[dict(op="click",selector="button")])])]))
+    require([frame["text"] for frame in screen["results"][0]["frames"]]==["0","1"],
+            "React と jsdom の操作確認に失敗しました。")
     return (f"Python {sys.version.split()[0]}、TypeScript {version}、HCL (Lark {lark_version})、"
-            "YAML 解析、QuickJSでの隔離実行・関数の比較、esbuild-wasm の版と提出書式を確認しました。")
+            "YAML 解析、QuickJSでの隔離実行・関数の比較、React と jsdom の画面操作、esbuild-wasm の版と提出書式を確認しました。")
 
 
 def doctor():

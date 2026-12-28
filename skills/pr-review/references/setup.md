@@ -28,7 +28,15 @@ python3 skills/pr-review/scripts/install.py --codex
 python3 skills/pr-review/scripts/install.py --deps-only
 ```
 
-`package-lock.json` と `requirements.txt` に固定した版とハッシュを使い、`skills/pr-review/node_modules` を作り直し、`skills/pr-review/.deps/python` を更新する。最後に `verify` が自動で走る。登録先のリンクやレビュー対象のリポジトリは変更しない。登録せずに使う場合もこの手順で準備し、`skills/pr-review/scripts/pr-review` を直接実行する。
+導入済みの固定版が揃っていれば `verify` だけを行う。不足があればオフラインでキャッシュを使う。画面検証用に React・React DOM・jsdom も含む。pip を使う場合は `skills/pr-review/.deps/wheels/` に固定ハッシュの Lark wheel を置ける。導入時のスクリプトは実行しない。登録先のリンクやレビュー対象のリポジトリは変更しない。
+
+キャッシュ不足時は表示されたパッケージ名・固定版・取得元と必要な理由を本人に示し、ダウンロードしてよいか確認する。対象はこのツール自身の固定依存に限る。了承がある場合だけ `python3 skills/pr-review/scripts/install.py --deps-only --allow-download` を使う。登録時も同じく許可は今回の実行だけに適用する。承認を得る前に npm や pip で個別に取得しない。`--offline` は従来どおり導入済みの依存の点検とリンクの登録だけを行う。
+
+### 画面の検証で React 18.2.0 が必要な場合
+
+標準の 18.3.1 は変更しない。18.2.0 の組は `node skills/pr-review/scripts/engine/ui-runtime.cjs` でローカル npm キャッシュを点検する。検証時には対象版のファイルだけを読み込む。標準版も含めて実行前にハッシュを検査する。
+
+キャッシュが足りない場合は `registry.npmjs.org` の `react@18.2.0` と `react-dom@18.2.0` のうち不足するものを示して本人に確認する。了承されたときだけ `node skills/pr-review/scripts/engine/ui-runtime.cjs --allow-download` で取得して、同じ台本を再実行する。検証対象の依存をインストールしたり、PR が指定した URL を使ったりしない。
 
 ## 試す
 

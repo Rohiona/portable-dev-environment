@@ -1,6 +1,7 @@
 """Accept reviewed evidence locally. Store each validated entry before acknowledging progress."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 import re
@@ -19,7 +20,6 @@ from .core import (
     parse_key_list,
     require,
     run_child,
-    stamp,
     validated_board,
 )
 from .snapshot import SENSITIVE, allowed
@@ -543,7 +543,8 @@ def _save_done(run, submission=None):
         not b["stop"] and not any(x.get("flaws") for x in b["X"].values()),
         "不備が残っています。status と提出内容を確認してください。",
     )
-    record = {"time": stamp(), "n": b["n"]}
+    # The successful submission separates reading from verification in a trial.
+    record = {"time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "n": b["n"]}
     if submission is not None:
         record["submission"] = submission
     atomic(run / "done.json", record)

@@ -189,9 +189,11 @@ def load(run):  # 返り値：（問いにするもの, 出さないもの, 切�
                     "flaws": None,
                 }
             )
-        for i in (
-            json.load(open(d + "want.json")) if os.path.exists(d + "want.json") else []
-        ):  # 機械からの問いのうち、答えの無いもの
+        wanted = []
+        if os.path.exists(d + "want.json"):
+            with open(d + "want.json", encoding="utf-8") as f:
+                wanted = json.load(f)
+        for i in wanted:  # 機械からの問いのうち、答えの無いもの
             if i not in C:
                 X.append(
                     {

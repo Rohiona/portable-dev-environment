@@ -1,0 +1,87 @@
+# React の画面を調べる
+
+画面の部品を動かし、クリック、入力、履歴移動、通信の完了・失敗・中止、応答の順番などが表示にどう影響するかを確認する。実際の画面がこの部品に渡す値と、ユーザーがその操作に到達できる条件をコードでも確認する。
+
+## 部品の版を確かめる
+
+変更前と変更後の Git から、各部品に最も近い npm の `package-lock.json` または `npm-shrinkwrap.json`（v2・v3）を調べる。ワークスペース内の依存を優先し、親にまとめて導入されるものも解決する。ロックの本文は保存しない。プレビューの `versions` で使った版を、`--full` の `react` または検証記録の各版の `react` で根拠のロック、Git blob ID、参照する部品、要求版と実行版を確認できる。
+
+- React と React DOM がともに 18.3.1 またはともに 18.2.0 なら、その組を自動で選び、ファイルと実行中の版を確認する。異なる版を代用しない。手元の環境が不足していれば[導入手順](setup.md)で準備し、同じ入力で再試行する。提出済みなら `pr-review probe ID 指摘ID --replay` を使う。
+- 参照する部品が複数の React を使う、版が不明、未対応のロック形式などの場合は未確認。親の版で補わない。対象が混在していれば個別に動かせる範囲に分け、必要な相互作用まで確認できたかを記す。変更前だけ特定できない場合は「比較不可」とし、いつから起きたかを断言しない。
+- 旧形式で版を記録していない場合は対象コミットをそろえて `start --new` で採り直す。元の判断や記録は編集しない。
+
+## 最初に短い結果を確認する
+
+`pr-review budget ID start` で計測を開始し、`pr-review ui-preview ID` に JSON を標準入力で渡す。ID とソースのパスを対象に合わせて置き換える。最終状態の要約を返す。途中の画面やログが必要な場合だけ同じ入力で `--full` を使う。プレビューでは指摘・判断は登録されない。
+
+例ではボタンを押してデータを取得し、取得失敗を模擬する。通信は発生順に0から数え、対象番号を指定して応答させる。
+
+```json
+{
+  "ui": {"entry":"src/card.tsx", "symbol":"Card"},
+  "scenario": {
+    "initial":{"url":"/items"},
+    "props":{"silent":true},
+    "steps":[{"op":"click","selector":"#load"},{"op":"reject","index":0}]
+  }
+}
+```
+
+- `entry` は対象版のルートからのパス。`symbol` の省略時は default export。相対参照と tsconfig の paths・baseUrl で必要なファイルを探す。`files` は同時に渡す補助ファイルの配列。上限は設定込みで64ファイル、512KiB。
+- 1つの部品なら `props`、同時に同じ部品を複数表示するなら `instances` に最大8組の props を渡す。入力中の `{"$location":"pathname"}` は現在のパスで置き換える。search、href、hash も選べる。合成した値だけを使う。
+- 履歴変更に応じてルーターが再描画する場合は `refresh:true` で操作後に再描画する。パス変更時に部品を作り直すなら `remountOnPath:true`。対象の実装に合わせて両方を明記し、モジュール単位での共有状態と部品の状態を分ける。
+- `initial` には url、permission（prompt、granted、denied）、position（latitude と longitude の数値、失敗なら null、応答待ちなら "pending"）を指定できる。起点は https://example.invalid のみ。
+- `hidden` に非表示となる要素のセレクターを指定できる。例は `[data-state="closed"]`。根拠となるスタイルや実装を確認する。標準で hidden 属性、display:none、visibility:hidden と script の中身を表示文字列から外す。
+
+## 操作の一覧
+
+初期描画と各操作の直後に1件ずつ状態を記録する。1台本は40操作まで。
+
+| op | 指定する値 | 動作 |
+|---|---|---|
+| click | selector | 一意に見つかる要素を押す |
+| input | selector、value（文字列） | テキストを入力する |
+| navigate | url、任意で replace | 同じサイトのパスに移動し、再描画する |
+| back / forward | なし | 履歴を1つ動かす。popstate を発火する |
+| resolve | index、value、任意で status | 通信を完了する。例は `{"op":"resolve","index":1,"value":{"title":"new"}}` |
+| reject | index | 通信を失敗させる。成功後の HTTP エラーとは区別する |
+| tick | ms | 仮想時間を進める。Promise を挟むときは操作を分ける |
+| position | value | 保留中の位置取得に応答する。失敗は null |
+| render | 任意で props | 再描画する。単一部品なら props を置き換えられる |
+| clearAlerts | なし | それまでの通知を消す |
+
+セレクターは単純な ID、タグ、クラス、属性の指定を使う。履歴や通信の操作は存在しない対象を指定すると未確認になる。遅れて届く古い結果を調べるときは、同じ2件に対する応答の順序を変え、画面と中止状態を見比べる。
+
+## 提出後の検証
+
+`pr-review probe ID 指摘ID` に以下の形式で渡す。プレビューと同じ ui を使い、問題条件と対照は1条件だけを変える。例では「エラーが出るはずなのにボタンの文字しか残らない」を観測する。期待値の根拠を行で示し、提出した refs に部品のファイルを含める。
+
+```json
+{
+  "ui":{"entry":"src/card.tsx","symbol":"Card"},
+  "basis":"desc.md:1",
+  "condition":"通信失敗を模擬。ボタンの文字と結果を観測。",
+  "observe":"text",
+  "problem":{
+    "scenario":{"props":{"silent":true},"steps":[{"op":"click","selector":"#load"},{"op":"reject","index":0}]},
+    "expected":"loaderror","failure":"load"
+  },
+  "control":{
+    "scenario":{"props":{"silent":false},"steps":[{"op":"click","selector":"#load"},{"op":"reject","index":0}]},
+    "expected":"loaderror"
+  }
+}
+```
+
+- observe は最終状態の text（表示文字列の連結）、visible（文字列配列）、url、alerts、requests、positions、permissions、timers、calls、readings のいずれか。配列の `length` や `requests.0.status` も指定可能。途中の画面が重要ならその操作で台本を終える。
+- 警告・エラーが想定される場合は problem / control ごとに `"logs":[{"level":"error","text":"…"}]` を指定。通信、位置取得、タイマーが保留中の観測は、待機状態自体が検証対象のときに限り `"pending":"応答前の表示を調べる"` のように理由を示す。
+- 問題と対照を新しい環境で動かし、逆順でも再実行。変更前にも同じ台本を適用する。一致した場合でも「条件付き再現」が上限。対照の不成立、結果の揺れ、想定外の警告やエラー、実行環境の不足は未確認。許可された範囲で設定や入力を整えて再試行する。実機に依存する事項は明示する。
+
+## 補助操作と模擬
+
+- `ui.handlers` に `[{"file":"src/actions.ts","name":"choose","id":"action"}]` を渡すと、選択したエクスポートを呼ぶテスト用ボタンを追加する。任意の args は JSON 配列。これは画面にそのボタンが設置できることの証明には使えない。
+- `ui.readers` には同じ形式の file、name、任意の args を指定する。各状態で呼ぶ副作用のない読み取り関数に限る。戻り値は readings に入る。navigate の reader 番号と field を指定すると、取得した文字列を url の末尾に加える。
+- `ui.mocks` はモジュール指定子ごとの export 定義。例は `{"transport":{"load":{"kind":"request"}}}`。request は URL とオプションを受けて Promise を返し、resolve の value をそのまま返す。標準の fetch は Response を模擬する。通信先への実要求は行わない。
+- kind は value（指定した value）、return（value を返す関数。when で第1引数の一致条件、otherwise で不一致時の値）、request、stringify、children（子要素を通す）、error（例外クラス）、throw、search（検索パラメータを返す関数）、path（パスを返す関数）。検証対象そのものや問題の判定は模擬しない。模擬・補助関数のある台本には `mock_basis` で根拠行を示す。
+
+React と React DOM の固定版を QuickJS 上で実行する。jsdom には限定した DOM 操作とデータだけを渡す。PR の設定やスクリプトはホストで起動しない。実ブラウザーのレイアウト、外部CSS、インラインスクリプト、フォーム送信、リンクの既定遷移、実機の権限画面、DB、実通信、未処理の Promise 拒否の検出は対象外。記録には生の応答や本文を入れ得るため、実データやトークンを入力しない。

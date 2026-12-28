@@ -1,0 +1,56 @@
+<svg role="img" aria-label="機械が調べる場所を示し、AI が影響を読み、機械が根拠を確かめ、人が対応を選ぶ" width="677pt" height="122pt"
+ viewBox="0.00 0.00 677.00 122.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="review-graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 104.48)">
+<title>review</title>
+<!-- brief -->
+<g id="review-node1" class="node">
+<title>brief</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M128.4,-86.48C128.4,-86.48 12,-86.48 12,-86.48 6,-86.48 0,-80.48 0,-74.48 0,-74.48 0,-12 0,-12 0,-6 6,0 12,0 12,0 128.4,0 128.4,0 134.4,0 140.4,-6 140.4,-12 140.4,-12 140.4,-74.48 140.4,-74.48 140.4,-80.48 134.4,-86.48 128.4,-86.48"/>
+<text xml:space="preserve" text-anchor="start" x="47.33" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">01　機械</text>
+<text xml:space="preserve" text-anchor="start" x="31.95" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">変更をたどる</text>
+<text xml:space="preserve" text-anchor="start" x="44.7" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">start / brief</text>
+</g>
+<!-- submit -->
+<g id="review-node2" class="node">
+<title>submit</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M295.4,-86.44C295.4,-86.44 179,-86.44 179,-86.44 173,-86.44 167,-80.44 167,-74.44 167,-74.44 167,-12.03 167,-12.03 167,-6.03 173,-0.03 179,-0.03 179,-0.03 295.4,-0.03 295.4,-0.03 301.4,-0.03 307.4,-6.03 307.4,-12.03 307.4,-12.03 307.4,-74.44 307.4,-74.44 307.4,-80.44 301.4,-86.44 295.4,-86.44"/>
+<text xml:space="preserve" text-anchor="start" x="221.07" y="-61.36" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">02　AI</text>
+<text xml:space="preserve" text-anchor="start" x="198.95" y="-39.01" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">実害を調べる</text>
+<text xml:space="preserve" text-anchor="start" x="221.45" y="-19.11" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">submit</text>
+</g>
+<!-- brief&#45;&gt;submit -->
+<g id="review-edge1" class="edge">
+<title>brief&#45;&gt;submit</title>
+<path fill="none" stroke="#647a8e" d="M140.78,-43.24C146.15,-43.24 152.34,-43.24 158.25,-43.24"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="158.06,-45.69 165.06,-43.24 158.06,-40.79 158.06,-45.69"/>
+</g>
+<!-- probe -->
+<g id="review-node3" class="node">
+<title>probe</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M462.4,-86.48C462.4,-86.48 346,-86.48 346,-86.48 340,-86.48 334,-80.48 334,-74.48 334,-74.48 334,-12 334,-12 334,-6 340,0 346,0 346,0 462.4,0 462.4,0 468.4,0 474.4,-6 474.4,-12 474.4,-12 474.4,-74.48 474.4,-74.48 474.4,-80.48 468.4,-86.48 462.4,-86.48"/>
+<text xml:space="preserve" text-anchor="start" x="381.32" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">03　機械</text>
+<text xml:space="preserve" text-anchor="start" x="359.57" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">根拠を確かめる</text>
+<text xml:space="preserve" text-anchor="start" x="390.32" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">probe</text>
+</g>
+<!-- submit&#45;&gt;probe -->
+<g id="review-edge2" class="edge">
+<title>submit&#45;&gt;probe</title>
+<path fill="none" stroke="#647a8e" d="M307.78,-43.24C313.15,-43.24 319.34,-43.24 325.25,-43.24"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="325.06,-45.69 332.06,-43.24 325.06,-40.79 325.06,-45.69"/>
+</g>
+<!-- answer -->
+<g id="review-node4" class="node">
+<title>answer</title>
+<path fill="#e0f2f0" stroke="#38998f" stroke-width="1.25" d="M629.4,-86.48C629.4,-86.48 513,-86.48 513,-86.48 507,-86.48 501,-80.48 501,-74.48 501,-74.48 501,-12 501,-12 501,-6 507,0 513,0 513,0 629.4,0 629.4,0 635.4,0 641.4,-6 641.4,-12 641.4,-12 641.4,-74.48 641.4,-74.48 641.4,-80.48 635.4,-86.48 629.4,-86.48"/>
+<text xml:space="preserve" text-anchor="start" x="553.95" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">04　人</text>
+<text xml:space="preserve" text-anchor="start" x="532.95" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">対応を決める</text>
+<text xml:space="preserve" text-anchor="start" x="538.95" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">next / answer</text>
+</g>
+<!-- probe&#45;&gt;answer -->
+<g id="review-edge3" class="edge">
+<title>probe&#45;&gt;answer</title>
+<path fill="none" stroke="#647a8e" d="M474.78,-43.24C480.15,-43.24 486.34,-43.24 492.25,-43.24"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="492.06,-45.69 499.06,-43.24 492.06,-40.79 492.06,-45.69"/>
+</g>
+</g>
+</svg>

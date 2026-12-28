@@ -1,0 +1,29 @@
+// title: 在庫数が 0 のとき、一覧と詳細は 0 を返し、変更した商品カードだけが 10 を返す
+digraph quantity {
+  graph [bgcolor="transparent", rankdir=TB, nodesep=0.38, ranksep=0.52, pad=0.25, splines=polyline];
+  node  [fontname="Noto Sans CJK JP", fontsize=13, margin="0.18,0.14", style="rounded,filled",
+         fontcolor="#19334D", penwidth=1.25];
+  edge  [fontname="Noto Sans CJK JP", fontsize=10, color="#647A8E", fontcolor="#4D6176", arrowsize=0.7];
+
+  node [shape=box, fillcolor="#F3F7FB", color="#C8D6E3", width=2.38];
+  source [label=<<B>同じ商品の在庫数</B><BR/>Product.quantity = 0>, fillcolor="#E8F1FC", color="#8DB4DA"];
+  list [label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="5">
+      <TR><TD><B>商品一覧</B></TD></TR>
+      <TR><TD><FONT FACE="monospace">a.quantity ?? 10</FONT></TD></TR>
+      <TR><TD><FONT POINT-SIZE="16"><B>0 を返す</B></FONT></TD></TR>
+    </TABLE>>];
+  detail [label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="5">
+      <TR><TD><B>商品詳細</B></TD></TR>
+      <TR><TD><FONT FACE="monospace">b.quantity ?? 10</FONT></TD></TR>
+      <TR><TD><FONT POINT-SIZE="16"><B>0 を返す</B></FONT></TD></TR>
+    </TABLE>>];
+  card [fillcolor="#FFF1E7", color="#DBA275", label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="5">
+      <TR><TD><B>商品カード（変更）</B></TD></TR>
+      <TR><TD><FONT FACE="monospace">p.quantity || 10</FONT></TD></TR>
+      <TR><TD><FONT POINT-SIZE="16"><B>10 を返す</B></FONT></TD></TR>
+    </TABLE>>];
+  source -> {list detail card};
+}
