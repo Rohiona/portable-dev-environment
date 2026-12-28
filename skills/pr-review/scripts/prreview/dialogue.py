@@ -146,6 +146,15 @@ def ready(b, records):
     pending = [x["id"] for _, x in candidates if x["id"] not in records]
     require(not pending, "先に全候補の事実確認が必要です。" + "、".join(pending[:12])
             + "　evidence で確認し、probe で検証してください。")
+    stalled = [x for _, x in candidates if evidence.unfinished(records[x["id"]])]
+    # A finding nobody could check is not a finding to drop quietly. Stop where the person sees it.
+    require(not stalled, "\n".join([
+        f"検証で結論が出ていない指摘が {len(stalled)}件あります。一問一答には進めません。",
+        *(f"{x['id']}　{x['題']}　{records[x['id']]['reason'][:300]}" for x in stalled[:12]),
+        "理由を読み、台本や模擬を直して probe で再検証してください。道具や環境の不足で確かめられない場合は、"
+        "件数と理由を本人に伝えて止まります。本人が未確認のまま保留にすると決めた指摘だけ "
+        "defer ID 指摘ID --reason '本人の発言' で外せます。",
+    ]))
     return [(q, x) for q, x in candidates if records[x["id"]]["state"] not in evidence.BLOCKED]
 
 
@@ -199,7 +208,9 @@ def status(run):
     records = proofs(run, b)
     if records is not None and (run / "done.json").exists():
         states = [evidence.state(records.get(x["id"])) for _, x in open_items]
-        result.append(f"検証前 {states.count(evidence.PENDING)}件、未確認 {states.count(evidence.UNKNOWN)}件、"
+        stalled = sum(evidence.unfinished(records.get(x["id"])) for _, x in open_items)
+        result.append(f"検証前 {states.count(evidence.PENDING)}件、未確認 {states.count(evidence.UNKNOWN)}件"
+                      f"（うち検証で結論が出ていないもの {stalled}件）、"
                       f"反証済み {states.count(evidence.REFUTED)}件。evidence {run.name} で根拠を確認。")
     return "\n".join(result)
 

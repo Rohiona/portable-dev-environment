@@ -86,7 +86,26 @@ class Evidence(unittest.TestCase):
         self.assertIn("再現済み", self.probe(template()))
         self.assertIn("chat-2", send("next", self.key, result=2))
         send("resume", self.key, result=2)
-        self.probe(dict(blocked="実機が必要", setup="検証端末を用意する"), "chat-2")
+        self.assertIn(
+            "一問一答に進めません",
+            self.probe(dict(blocked="実機が必要", setup="検証端末を用意する"), "chat-2"),
+        )
+        # A finding nobody could check stops the review until the person sets it aside.
+        stopped = send("next", self.key, result=2)
+        for text in ("検証で結論が出ていない指摘が 1件", "chat-2", "別の表示", "検証端末", "defer"):
+            self.assertIn(text, stopped)
+        self.assertIn("検証で結論が出ていないもの 1件", send("status", self.key))
+        self.assertEqual(json.loads(send("usage", self.key))["verification"]["unfinished"], ["chat-2"])
+        send("resume", self.key, result=2)
+        send("defer", self.key, "chat-1", "--reason", "確認済みの指摘は保留にできない", result=2)
+        send("defer", self.key, "chat-2", "--reason", " ", result=2)
+        self.assertIn(
+            "本人の判断で保留",
+            send("defer", self.key, "chat-2", "--reason", "実機は後日確かめる"),
+        )
+        send("defer", self.key, "chat-2", "--reason", "二度目", result=2)
+        self.assertEqual(json.loads(send("usage", self.key))["verification"]["unfinished"], [])
+        self.assertEqual(self.entry("chat-2")["event"], "defer")
         view = send("next", self.key)
         self.assertIn("V1", view)
         self.assertIn("今回から", view)
@@ -122,12 +141,18 @@ class Evidence(unittest.TestCase):
             ok, refute=dict(reason="2件ならそのまま件数を返す。", source="repo/src/items.ts:2")
         )
         self.probe(negative, result=2)
-        self.assertIn("未確認", self.probe(ok))
+        unseen = self.probe(ok)
+        self.assertIn("未確認", unseen)
+        # The check ran and the problem did not appear. That is a result, so the review goes on.
+        self.assertIn("試した条件では起きず", unseen)
+        self.assertNotIn("一問一答に進めません", unseen)
+        self.assertIn("今提示できる指摘はありません", send("next", self.key))
         self.assertIn("反証済み", self.probe(negative))
         self.assertIn("2件なら", send("list", self.key))
         self.assertIn("今提示できる指摘はありません", send("next", self.key))
         send("reopen", self.key, "chat-1", "--reason", "空の条件も検証")
         self.assertIn("再調査", send("evidence", self.key))
+        self.assertIn("再調査", send("next", self.key, result=2))
         self.probe(template())
         self.assertIn("V1", send("next", self.key))
 
@@ -185,6 +210,8 @@ class Evidence(unittest.TestCase):
         self.finish(cli.finding(before_answer="はい"))
         self.assertIn("訂正後", self.probe(template()))
         self.assertEqual(self.entry()["state"], "未確認")
+        # The problem was observed but the record cannot be judged as written. Do not drop it.
+        self.assertIn("判定できず", send("next", self.key, result=2))
 
     def test_inherited_paths_are_loaded_from_the_same_snapshot(self):
         self.finish(cli.finding(refs=["repo/src/alias.ts:2"]))
@@ -196,9 +223,13 @@ class Evidence(unittest.TestCase):
 
     def test_missing_dependency_is_not_refutation(self):
         self.finish(cli.finding(refs=["repo/src/missing.ts:2"]))
-        self.assertIn("未確認", self.probe(template(entry="src/missing.ts")))
+        shown = self.probe(template(entry="src/missing.ts"))
+        # Name the import and what it must provide, so the script can be corrected at once.
+        for text in ("未確認", "実行未完了", '"unavailable"（load）', "src/missing.ts", "一問一答に進めません"):
+            self.assertIn(text, shown)
         self.assertIn("missing dependency", send("list", self.key))
         send("more", self.key, "chat-1", result=2)
+        self.assertIn('"unavailable"（load）', send("next", self.key, result=2))
 
     def test_document_only(self):
         self.finish(

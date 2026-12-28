@@ -47,6 +47,6 @@
 - `traffic.plans.probe.revisions` は同じ指摘の同じ版で、前回と異なる JSON を提出した回数。入力検査で拒否された台本も含む。同一内容の再送、キーの並べ替え、識別できない指摘、読み取れない JSON は数えない。指摘と結び付かない試行では書き直しを判定しない。
 - `traffic.from_start` が `false` の場合は計測を始める前の記録がない。自動集計の値は確認できた範囲に限る。これらの文字数・回数はトークンの実測と区別する。
 - `verification.probes` は検証記録が残る試行回数で、再実行も含む。`accepted_revisions` は受理した台本同士の変更回数。`budget` の進捗報告にはこの値を使う。
-- `verification.unconfirmed_count` と `unconfirmed` は現在有効な指摘のうち、最新の検証が未確認の件数と指摘 ID・理由。まだ検証していない指摘は `pending_count` と `pending` に分ける。未提出の候補・機械の問い・反証済みは含めない。旧形式や練習用の回で検証対象が定まらない場合、`verification` は `null`。
+- `verification.unconfirmed_count` と `unconfirmed` は現在有効な指摘のうち、最新の検証が未確認の件数と指摘 ID・理由。まだ検証していない指摘は `pending_count` と `pending` に分ける。未確認のうち、検証で結論が出ておらず本人の保留もない指摘は `unfinished_count` と `unfinished` に入り、残っている間は一問一答に進めない。未提出の候補・機械の問い・反証済みは含めない。旧形式や練習用の回で検証対象が定まらない場合、`verification` は `null`。
 
 トークンの申告は回の `budget.json`、資料・台本の自動集計は `usage.json` に保存する。後者には台本の変更判定用のハッシュを保存し、本文やエラーの内容を複製しない。未確認の理由は検証記録から読み出す。

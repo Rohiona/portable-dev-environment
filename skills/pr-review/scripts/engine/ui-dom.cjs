@@ -153,7 +153,24 @@ function guest(bridge) {
       super(id??bridge("element",tag),1,tag.toUpperCase())
       this.tagName=this.nodeName;this.namespaceURI="http://www.w3.org/1999/xhtml"
       this.attrs=Object.create(null)
-      this.style={setProperty(name,val){this[name]=val}}
+      // Product code clears what it set, often in an effect cleanup. A missing method
+      // there fails every unmount, so keep the CSSStyleDeclaration basics together.
+      const camel=name=>String(name).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())
+      const style=this.style={
+        setProperty(name,val){style[name]=val==null?"":String(val)},
+        getPropertyValue(name){
+          const value=style[name]??style[camel(name)]
+          return typeof value==="string"?value:""
+        },
+        removeProperty(name){
+          const old=style.getPropertyValue(name)
+          for(const key of new Set([String(name),camel(name)])){
+            if(key==="display"||key==="visibility")style[key]=""
+            else if(typeof style[key]!=="function")delete style[key]
+          }
+          return old
+        },
+      }
       for(const key of ["display","visibility"]) {
         let value=""
         Object.defineProperty(this.style,key,{get:()=>value,set:v=>{value=String(v);bridge("display",[this._id,key,value])}})

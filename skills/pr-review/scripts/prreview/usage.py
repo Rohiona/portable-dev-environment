@@ -162,19 +162,22 @@ def _verification(run):
         return None
     b = validated_board(run)
     latest = evidence.history(run, b)
-    unknown, pending = [], []
+    unknown, pending, stalled = [], [], []
     for key, item in b["X"].items():
         if item["kind"] not in intake.FINDS:
             continue
         row = latest.get(key)
         if evidence.state(row) == evidence.UNKNOWN:
             unknown.append(dict(item=key, reason=row["reason"]))
+            if evidence.unfinished(row):
+                stalled.append(key)
         elif not row:
             pending.append(key)
     probes = [x for x in lines(run / "verification.jsonl") if x["event"] == "probe"]
     return dict(
         probes=len(probes), accepted_revisions=sum(r["revision"] for r in probes),
         unconfirmed_count=len(unknown), unconfirmed=unknown, pending_count=len(pending), pending=pending,
+        unfinished_count=len(stalled), unfinished=stalled,
     )
 
 

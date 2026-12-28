@@ -21,6 +21,39 @@ export default function Card({silent=false}) {
   return <div><button id="load" onClick={load}>load</button><p>{title}</p></div>
 }"""
 
+# Imports that no file in the tree provides, as an application screen has.
+OUTER = """import React from "react"
+import {Badge, tone} from "widgets"
+import theme from "theme-kit"
+import {format} from "./label"
+export default function Outer() {
+  return <Badge tone={tone("ok")}>{format(theme)}</Badge>
+}"""
+
+
+# Logs the failure and shows it only after one timer has registered the next, as an animated notice does.
+NOTICE = """import React, {useState} from "react"
+export default function Notice({quiet=false}) {
+  const [text, setText] = useState("idle")
+  const load = () => fetch("/notes").then(r=>r.json()).then(x=>setText(x.title))
+    .catch(e=>{console.error("load failed", String(e))
+      setTimeout(()=>setTimeout(()=>setText(quiet?"":"failed"),200),100)})
+  return <div><button id="load" onClick={load}>load</button><p>{text}</p></div>
+}"""
+
+
+def observed(spec, problem, control, repeat):
+    """Judge final screens the engine is said to have returned, without running it."""
+    pair = lambda *rows: dict(runtime="test", react={"version": "test"}, sources={}, results=list(rows))
+    # Any further run, made to measure a waiting timer, finds no engine here.
+    runs = [pair(problem, control), pair(control, repeat), *[evidence.Unavailable("no engine")] * 8]
+    with patch.object(screen, "simulate", side_effect=runs):
+        return screen.experiment(None, None, spec, "repo")
+
+
+def final(title, **kwargs):
+    return dict(frames=[{"logs": [], "timers": 0, "requests": [], "positions": [], "text": title, **kwargs}])
+
 
 def plan():
     sc = dict(props=dict(silent=True),
@@ -41,10 +74,12 @@ class Screen(unittest.TestCase):
         path = t.REPO / FILE
         path.write_text(CODE.replace('silent?"":"error"', '"error"'))
         (t.REPO/"src/label.ts").write_text("export const format = s => 'card-' + s")
+        (t.REPO/"src/outer.tsx").write_text(OUTER)
+        (t.REPO/"src/notice.tsx").write_text(NOTICE)
         packages = {"": {}, "node_modules/react": {"version": "18.3.1"},
                     "node_modules/react-dom": {"version": "18.3.1"}}
         (t.REPO/"package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
-        t.git("add", "--", FILE, "src/label.ts", "package-lock.json")
+        t.git("add", "--", FILE, "src/label.ts", "src/outer.tsx", "src/notice.tsx", "package-lock.json")
         t.git("commit", "-qm", "card before")
         path.write_text(CODE)
         t.git("add", "--", FILE)
@@ -130,31 +165,118 @@ class Screen(unittest.TestCase):
         del row["proof"]["repo"]["react"]
         path.write_text(json.dumps(row)+"\n")
         original = path.read_bytes()
-        self.assertIn("今提示できる指摘はありません",t.send("next",self.key))
+        stopped=t.send("next",self.key,result=2)
+        self.assertIn("未照合",stopped)
+        self.assertIn("一問一答には進めません",stopped)
         self.assertIn("未照合",t.send("usage",self.key))
         self.assertEqual(path.read_bytes(),original)
         self.assertIn("条件付き再現",t.send("probe",self.key,"chat-1","--replay"))
         self.assertIn("V1", t.send("next",self.key))
 
+    def test_stopped_run_names_what_to_correct(self):
+        s=dict(ui={"entry":"src/outer.tsx"},scenario=dict(steps=[]))
+        reason=json.loads(t.send("ui-preview",self.key,stdin=s))["reason"]
+        for text in ('"widgets"（Badge、tone）','"theme-kit"（default）',"src/outer.tsx","模擬に同じ指定子"):
+            self.assertIn(text,reason)
+        s["ui"]["mocks"]={"widgets":{"Badge":{"kind":"children"}},
+                          "theme-kit":{"default":{"kind":"value","value":"plain"}}}
+        reason=json.loads(t.send("ui-preview",self.key,stdin=s))["reason"]
+        self.assertIn('模擬に足りない名前　"widgets"（tone）',reason)
+        self.assertNotIn("theme-kit",reason)
+        s["ui"]["mocks"]["widgets"]["tone"]={"kind":"return","value":"green"}
+        self.assertEqual(json.loads(t.send("ui-preview",self.key,stdin=s))["text"],"card-plain")
+        # A script that cannot be played as written says which step and why.
+        card=dict(ui=plan()["ui"],scenario=dict(steps=[dict(op="click",selector="#load"),dict(op="reject",index=3)]))
+        reason=json.loads(t.send("ui-preview",self.key,stdin=card))["reason"]
+        self.assertIn("UI step failed at 2",reason)
+        self.assertIn("missing request　台本の resolve / reject が指す番号の通信",reason)
+        card["scenario"]["steps"]=[dict(op="click",selector="#absent")]
+        reason=json.loads(t.send("ui-preview",self.key,stdin=card))["reason"]
+        self.assertIn("操作の対象　#absent　selector must match exactly once　セレクターに当たる要素が0件か複数です。",reason)
+        self.assertFalse((self.root/"verification.jsonl").exists())
+
+    def test_stop_reason_is_one_bounded_line(self):
+        # Text from the reviewed tree is data. Keep it on one line and cap it, whatever it holds.
+        long=dict(error="UI module failed",detail=dict(
+            thrown=dict(message="boom\n\x1b[31m"*200,at=dict(file="src/a.tsx",code="call()\n"*90)),
+            missing=[dict(name="pkg\n"+"x"*900,names=["a"]*40,files=["f"]*9,more="many")]*40))
+        text=evidence.explain(long)
+        self.assertTrue(text.replace("　"," ").isprintable() and len(text)<=1200)
+        self.assertEqual(evidence.explain(dict(error="probe failed",detail="text")),"probe failed")
+        self.assertEqual(evidence.explain(dict(error="UI step failed at 1",detail=dict(thrown=dict(message="history")))),
+                         "UI step failed at 1　実行中のエラー　history　back / forward で動かせる履歴がありません。")
+
     def test_no_diagnostics_or_incomplete_results_pass_silently(self):
         spec=plan()
-        def result(title,**kwargs):
-            final={"logs":[],"timers":0,"requests":[],"positions":[],"text":title,**kwargs}
-            return dict(frames=[final])
-        a=result("load")
-        b=result("loaderror")
-        def observe(problem,control,repeat):
-            pair=lambda *rows:dict(runtime="test",react={"version":"test"},sources={},results=list(rows))
-            with patch.object(screen,"simulate",side_effect=[pair(problem,control),pair(control,repeat)]):
-                return screen.experiment(None,None,spec,"repo")
-        for invalid in [result("load",timers=1),result("load",positions=[{"status":"pending"}]),
-                        result("load",requests=[{"status":"pending"}]),
-                        result("load",logs=[{"level":"error","text":"unexpected"}])]:
+        a=final("load")
+        b=final("loaderror")
+        observe=lambda *screens:observed(spec,*screens)
+        for invalid in [final("load",timers=1),final("load",positions=[{"status":"pending"}]),
+                        final("load",requests=[{"status":"pending"}]),
+                        final("load",logs=[{"level":"error","text":"unexpected"}])]:
             self.assertEqual(observe(invalid,b,invalid)["state"],"不成立")
         self.assertEqual(observe(a,b,b)["state"],"不成立")
         self.assertEqual(observe(a,a,a)["state"],"不成立")
         self.assertEqual(observe(b,b,b)["state"],"期待どおり")
         self.assertEqual(observe(a,b,a)["state"],"問題を観測")
+
+    def test_stop_names_the_log_and_what_is_waiting(self):
+        # The reviewed screen logs its failure and leaves a timer behind. The first
+        # stop says both, on both sides, so one correction is enough.
+        tree=evidence.artifact(self.root,load(self.root/"source.json"),"tree-id.json")
+        spec=plan()
+        spec["ui"]={"entry":"src/notice.tsx"}
+        for k,quiet in (("problem",True),("control",False)):
+            spec[k]["scenario"]["props"]={"quiet":quiet}
+            spec[k]["expected"]="loadfailed"
+        stopped=screen.experiment(self.root,tree,spec,"repo")
+        logs=stopped["observations"]["problem"]["frames"][-1]["logs"]
+        self.assertEqual([x["level"] for x in logs],["error"])
+        self.assertIn("load failed",logs[0]["text"])
+        self.assertEqual(stopped["state"],"不成立")
+        for k in ("problem","control"):
+            self.assertIn(f"{k} 側　実際 error「{logs[0]['text']}」　台本 なし",stopped["reason"])
+            # The timer seen at the stop runs in 100 ms and registers another: 300 ms clears both.
+            self.assertEqual(stopped["observations"][k]["frames"][-1]["waits"],[{"ms":100,"every":0}])
+            self.assertIn(f"{k} 側　タイマー 1件（tick で 300 ミリ秒進めると無くなります）",stopped["reason"])
+        for lead in ("想定外の警告またはエラーがありました。","通信・位置情報・タイマーに待機中の処理があります。"):
+            self.assertIn(lead,stopped["reason"])
+        for k in ("problem","control"):
+            spec[k]["logs"]=logs
+            spec[k]["scenario"]["steps"].append(dict(op="tick",ms=300))
+        fixed=screen.experiment(self.root,tree,spec,"repo")
+        self.assertEqual((fixed["state"],fixed["actual"],fixed["control"]),("問題を観測","load","loadfailed"))
+        # Through the command, the reviewer reads the same reason for a request left unanswered.
+        self.submit()
+        card=plan()
+        for k in ("problem","control"):card[k]["scenario"]["steps"].pop()
+        said=t.send("probe",self.key,"chat-1",stdin=card)
+        self.assertIn("判定できず　通信・位置情報・タイマーに待機中の処理があります。　"
+                      "problem 側　通信 index 0 GET /cards　control 側　通信 index 0 GET /cards",said)
+        self.assertIn("検証で結論が出ていません",said)
+
+    def test_stop_reason_holds_whatever_the_log_or_script_says(self):
+        spec=plan()
+        spec["problem"]["logs"]={"level":"error"}
+        spec["control"]["pending"]="応答前の表示を調べる"
+        noisy=final("load",logs=[{"level":"error","text":"boom\n\x1b[31m"*400},{"level":"info","text":"skipped"},
+                                 *[{"level":"warn","text":f"w{i}"} for i in range(5)]],
+                    timers=2,waits=[{"ms":0,"every":0},{"ms":40,"every":40}],positions=[{"status":"pending"}],
+                    requests=[{"status":"ok","url":"/a","method":"GET"},
+                              {"status":"pending","url":"/cards?x=1","method":"POST"}])
+        waiting=final("loaderror",requests=[{"status":"pending","url":"/b","method":"GET"}])
+        reason=observed(spec,noisy,waiting,noisy)["reason"]
+        self.assertTrue(reason.replace("　"," ").isprintable() and len(reason)<1200)
+        for text in ('台本 {"level": "error"}',"ほか3件","通信 index 1 POST /cards?x=1","位置情報 1件",
+                     "タイマー 2件（次は 0 ミリ秒後。無くなるまでの時間は確かめられませんでした。"
+                     "40 ミリ秒ごとの繰り返しは tick では無くなりません）"):
+            self.assertIn(text,reason)
+        # A side that declared its wait, and logs below a warning, are not reported.
+        self.assertNotIn("control 側",reason)
+        self.assertNotIn("skipped",reason)
+        # A result recorded before the remaining time was kept still names the timer.
+        self.assertIn("problem 側　タイマー 1件　",observed(plan(),final("load",timers=1),final("loaderror"),
+                                                    final("load",timers=1))["reason"])
 
 
 if __name__=="__main__":

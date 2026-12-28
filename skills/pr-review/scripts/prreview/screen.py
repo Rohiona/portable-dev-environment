@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import PurePosixPath
 from . import evidence as ev
-from .core import json_text, load, require
+from .core import Problem, json_text, load, require
 from .intake import REF
 from .snapshot import allowed
 
@@ -123,8 +123,17 @@ def simulate(run, tree, ui, scenes, side="repo"):
         raise ev.Unavailable("部品または依存がこの版にありません。")
     data=dict(ui,available=[n for n in index if n.endswith((*ev.TYPES,".json"))],
               cases=[dict(args=[sc]) for sc in scenes])
+    response={}
+    def narrow(reason):
+        # An application screen often imports far more than one check can hold. Say where it fans out.
+        rows=[r for r in response.get("fanout") or [] if isinstance(r,dict) and type(r.get("files")) is int]
+        if not rows:return reason
+        return (reason+"　入口が import する指定子ごとの読み込み量（少なくとも）　"
+            +"、".join(f"\"{ev._line(r.get('name'),160)}\" {r['files']}件" for r in rows[:8])
+            +"　検証に関わらない大きな枝を模擬に置き換え、範囲を絞ってください。")
     for _ in range(13):
-        sources=ev.read_modules(run/"input"/side,index,names)
+        try:sources=ev.read_modules(run/"input"/side,index,names)
+        except ev.Unavailable as err:raise ev.Unavailable(narrow(str(err))) from err
         data["files"]={k:v for k,v in sources.items() if k.endswith(ev.TYPES)}
         data["configs"]={k:v for k,v in sources.items() if k.endswith(".json")}
         response=ev.runner("ui-probe.cjs",dict(data,inspectReact=True))
@@ -133,7 +142,7 @@ def simulate(run, tree, ui, scenes, side="repo"):
         if not all(f in index and f not in names and f.endswith((*ev.TYPES,".json")) for f in need):
             raise ev.Unavailable("画面の依存を解決できません。")
         names.extend(need)
-    else:raise ev.Unavailable("画面の依存が12回の探索でそろいません。")
+    else:raise ev.Unavailable(narrow("画面の依存が12回の探索でそろいません。"))
     consumers = response["consumers"]
     require(ui["entry"] in consumers and set(consumers) <= data["files"].keys(),
             "画面の依存元を確認できません。")
@@ -200,6 +209,66 @@ def observe(frame,field):
     return value
 
 
+def _logged(rows):
+    """Warnings and errors, written the way the script has to state them.
+
+    The actual text comes from the reviewed code, and the stated one from the script,
+    so neither is trusted to be short, printable, or well formed.
+    """
+    if not isinstance(rows,list):return ev._line(json.dumps(rows,ensure_ascii=False),160)
+    if not rows:return "なし"
+    def one(x):
+        if isinstance(x,dict) and set(x)=={"level","text"} and all(isinstance(v,str) for v in x.values()):
+            return f"{ev._line(x['level'],12)}「{ev._line(x['text'],160)}」"
+        return ev._line(json.dumps(x,ensure_ascii=False),80)
+    more=f" ほか{len(rows)-3}件" if len(rows)>3 else ""
+    return "、".join(map(one,rows[:3]))+more
+
+
+def _settle(run,tree,ui,scene,side,waits):
+    """How far the clock must move after the last step before no one-shot timer is left.
+
+    A timer can register the next one when it runs, so the time left on the timers seen
+    now is not the answer. Replay the same script with the clock moved on and look again,
+    a few times at most. None when that does not tell.
+    """
+    total=0
+    for _ in range(4):
+        once=[w["ms"] for w in waits if not w["every"]]
+        if not once:return total
+        total+=max(once)
+        more=dict(scene,steps=[*scene["steps"],dict(op="tick",ms=total)])
+        try:waits=simulate(run,tree,ui,[more],side)["results"][0]["frames"][-1].get("waits",[])
+        except Problem:return None
+    return None
+
+
+def _waiting(last,settle=None):
+    """What the last screen is still waiting for, named by the step that moves it on.
+
+    settle measures how far the clock must move; without it only the next timer is named.
+    """
+    found=[]
+    calls=[(i,q) for i,q in enumerate(last["requests"]) if q["status"]=="pending"]
+    for i,q in calls[:3]:
+        found.append(f"通信 index {i} {ev._line(q.get('method',''),10)} {ev._line(q.get('url',''),120)}".rstrip())
+    if len(calls)>3:found.append(f"通信 ほか{len(calls)-3}件")
+    places=sum(p["status"]=="pending" for p in last["positions"])
+    if places:found.append(f"位置情報 {places}件")
+    if last["timers"]:
+        waits=last.get("waits",[])
+        notes=[]
+        if any(not w["every"] for w in waits):
+            total=settle(waits) if settle else None
+            notes.append(f"tick で {total} ミリ秒進めると無くなります" if total is not None else
+                         f"次は {min(w['ms'] for w in waits if not w['every'])} ミリ秒後"
+                         +("。無くなるまでの時間は確かめられませんでした" if settle else ""))
+        loops=[str(w["every"]) for w in waits if w["every"]]
+        if loops:notes.append(f"{'、'.join(loops)} ミリ秒ごとの繰り返しは tick では無くなりません")
+        found.append(f"タイマー {last['timers']}件"+(f"（{'。'.join(notes)}）" if notes else ""))
+    return "　".join(found)
+
+
 def experiment(run,tree,spec,side):
     order=("problem","control")
     scenes=[spec[k]["scenario"] for k in order]
@@ -212,16 +281,33 @@ def experiment(run,tree,spec,side):
     result["react"] = first["react"]
     if not ev.same(result["observations"],result["replay"]):
         return dict(result,state="不成立",reason="実行順を変えると画面の結果が変わりました。")
+    # A stop names every cause on both sides at once: the log as it was written, and what
+    # is still waiting. One cause per run made the reviewer guess the text and the timing.
+    noise,idle=[],[]
     for k in order:
         case=spec[k]
-        frames=result["observations"][k]["frames"]
-        last=frames[-1]
-        if not ev.same(case.get("logs",[]),[x for x in last["logs"] if x["level"] in ('warn','error')]):
-            return dict(result,state="不成立",reason="想定外の警告またはエラーがありました。")
-        pending=any(q["status"]=="pending" for q in last["requests"]+last["positions"]) or last["timers"]
-        if pending and not case.get("pending"):
-            return dict(result,state="不成立",reason="通信・位置情報・タイマーに待機中の処理があります。")
-        value=observe(last,spec["observe"])
+        last=result["observations"][k]["frames"][-1]
+        actual=[x for x in last["logs"] if x["level"] in ('warn','error')]
+        if not ev.same(case.get("logs",[]),actual):
+            noise.append(f"{k} 側　実際 {_logged(actual)}　台本 {_logged(case.get('logs',[]))}")
+        if not case.get("pending"):
+            # The earlier version runs the same script only for comparison, so it is not measured.
+            measure=(lambda waits,scene=case["scenario"]:_settle(run,tree,spec["ui"],scene,side,waits)) if side=="repo" else None
+            waiting=_waiting(last,measure)
+            if waiting:idle.append(f"{k} 側　{waiting}")
+    if noise or idle:
+        said=[]
+        if noise:
+            said+=["想定外の警告またはエラーがありました。",*noise,
+                   "台本の条件から出て当然のログなら、実際のとおりに level と text を logs に書きます。"
+                   "出るはずのないログなら、模擬の値や入力の不足を直します。"]
+        if idle:
+            said+=["通信・位置情報・タイマーに待機中の処理があります。",*idle,
+                   "通信は resolve / reject、位置情報は position、タイマーは tick で進めてから観測します。"
+                   "応答前の画面そのものを調べるときだけ pending に理由を書きます。"]
+        return dict(result,state="不成立",reason="　".join(said))
+    for k in order:
+        value=observe(result["observations"][k]["frames"][-1],spec["observe"])
         result["actual" if k=="problem" else "control"]=value
     if not ev.same(result["control"],spec["control"]["expected"]):
         return dict(result,state="不成立",reason="画面の対照が期待値と一致しません。")

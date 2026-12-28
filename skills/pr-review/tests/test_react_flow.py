@@ -115,10 +115,16 @@ class ReactFlow(unittest.TestCase):
     def test_unknown_does_not_become_a_question(self):
         record = self.probe("mixed")
         self.assertEqual(record["state"], "未確認")
-        self.assertIn("今提示できる指摘はありません", cli.send("next", self.key))
+        # The screen could not be run at all. Stop instead of dropping the finding quietly.
+        stopped = cli.send("next", self.key, result=2)
+        self.assertIn("一問一答には進めません", stopped)
+        self.assertIn(record["reason"], stopped)
         usage = json.loads(cli.send("usage", self.key))
         self.assertEqual(usage["verification"]["unconfirmed"],
                          [{"item": "chat-1", "reason": record["reason"]}])
+        self.assertEqual(usage["verification"]["unfinished"], ["chat-1"])
+        cli.send("defer", self.key, "chat-1", "--reason", "版の組み合わせは別に確かめる")
+        self.assertIn("今提示できる指摘はありません", cli.send("next", self.key))
 
     def test_runtime_follows_each_revision_without_substitution(self):
         available = subprocess.run(["node", cli.ROOT/"engine/ui-runtime.cjs"],

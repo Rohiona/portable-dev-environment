@@ -6,7 +6,7 @@ const path = require("node:path")
 const { loadRuntime } = require("./ui-runtime.cjs")
 const ts = require("typescript")
 const { Scope } = require("quickjs-emscripten-core")
-const { check, main, quickJS, resolver, record } = require("./probe.cjs")
+const { check, main, quickJS, resolver, record, bindings, unresolved, clip } = require("./probe.cjs")
 const browser = require("./ui-browser.cjs")
 const dom = require("./ui-dom.cjs")
 const own = (o, key) => Object.hasOwn(o,key)
@@ -19,12 +19,15 @@ function graph(input) {
   const modules=new Map(),edges=new Map(),used=new Set()
   const consumers=new Set([entry])
   const builtins=new Map()
+  // Internal module IDs mean nothing to the caller. Keep the name each one stands for.
+  const labels=new Map(), missing=unresolved(), incomplete=unresolved()
   for(const [name,global,ids] of [
     ["react","React","useState useEffect useLayoutEffect useRef useMemo useCallback useReducer useContext useId useTransition useSyncExternalStore useDeferredValue useInsertionEffect useImperativeHandle useDebugValue startTransition Children Component PureComponent StrictMode Suspense Fragment createContext createRef createElement cloneElement forwardRef memo lazy isValidElement"],
     ["react-dom","ReactDOM","flushSync createPortal"],
   ]) {
     const id=":builtin"+builtins.size
     builtins.set(name,id)
+    labels.set(id,name)
     modules.set(id,"const R=globalThis."+global+";export default R;export const {"+ids.split(" ").join(",")+"}=R;")
   }
   const mockKeys=Object.keys(mocks)
@@ -34,6 +37,7 @@ function graph(input) {
     check(record(mock) && Object.keys(mock).length<=64,"invalid mock")
     const id=":stub"+index
     builtins.set(key,id)
+    labels.set(id,"mock "+key)
     const lines=['import {make} from ":factory"']
     for(const [i,[name,def]] of Object.entries(mock).entries()){
       check(ident(name) && record(def) && !["constructor","__proto__","prototype"].includes(name),"invalid mock export")
@@ -77,22 +81,43 @@ function graph(input) {
       const name=s.moduleSpecifier.text
       if (name==="react" || name==="react-dom") consumers.add(file)
       if(builtins.has(name)){
-        if(own(mocks,name))used.add(name)
+        if(own(mocks,name)){
+          used.add(name)
+          // A mock must define every name imported from it, or the whole graph fails to link.
+          const absent=bindings(s).filter(x=>x!=="*" && !own(mocks[name],x))
+          if(absent.length)incomplete.add(file,name,absent)
+        }
         links.set(name,builtins.get(name));continue
       }
       const dep=lookup(file,name)
-      if(!dep && needed.size)continue
-      check(dep,"missing dependency")
+      if(!dep){missing.add(file,name,bindings(s));continue}
       links.set(name,dep)
       if(own(files,dep))compile(dep)
       else needed.add(dep)
     }
   }
   for(const file of roots.values())compile(file)
-  if(needed.size)return {needed:[...needed]}
+  // How much each direct import of the entry pulls in so far. When the graph outgrows
+  // the limits, this shows which import to replace with a mock.
+  function fanout(){
+    const rows=[]
+    for(const [name,dep] of edges.get(entry)??[]){
+      if(dep.startsWith(":"))continue
+      const seen=new Set([dep]),queue=[dep]
+      while(queue.length){
+        for(const next of edges.get(queue.pop())?.values()??[])
+          if(!next.startsWith(":") && !seen.has(next)){seen.add(next);queue.push(next)}
+      }
+      rows.push({name:clip(name),files:seen.size})
+    }
+    return rows.sort((a,b)=>b.files-a.files).slice(0,8)
+  }
+  if(needed.size)return {needed:[...needed],fanout:fanout()}
+  check(!missing.size,"missing dependency",{missing:missing.list()})
+  check(!incomplete.size,"incomplete mock",{incomplete:incomplete.list()})
   const bundle=imports.join("\n")+"\nexport default ["+targets.map((_,i)=>"f"+i).join(",")+"];"
   edges.set(":root",roots)
-  return {modules,edges,bundle,mocked:[...used],consumers:[...consumers]}
+  return {modules,edges,bundle,mocked:[...used],consumers:[...consumers],labels}
 }
 
 // Created inside the guest. Keep control functions away from product modules.
@@ -208,19 +233,43 @@ function scene(qjs,input,linked,scenario,runtime) {
       const rt=scope.manage(qjs.newRuntime({memoryLimitBytes:96*1024*1024,maxStackSizeBytes:1024*1024,
         interruptHandler:()=>performance.now()>=deadline}))
       const vm=scope.manage(rt.newContext())
+      // What the guest threw, as data: its name and message, and the statement of
+      // the reviewed file it came from. Emitted line numbers differ from the source,
+      // so quote the statement instead of a number.
+      function describe(error){
+        let raw
+        try{raw=vm.dump(error)}catch{return undefined}
+        if(!record(raw))return {message:clip(raw,300)}
+        const name=id=>linked.labels.get(id)??id
+        const message=clip(raw.message??"",300).replace(/:(?:stub|builtin)\d+/g,name)
+        const detail={name:clip(raw.name??"Error",40),message}
+        for(const line of String(raw.stack??"").split("\n").slice(0,40)){
+          const at=/\(([^()]+):(\d+):\d+\)\s*$/.exec(line)
+          if(!at || !own(input.files,at[1]))continue
+          const text=linked.modules.get(at[1])?.split("\n")[at[2]-1]
+          detail.at={file:clip(at[1]),code:clip(text??"",160)}
+          break
+        }
+        return detail
+      }
       function take(r,why){
         if(r.error){
+          const detail=describe(r.error)
           scope.manage(r.error)
-          check(false,why)
+          check(false,why,detail && {thrown:detail})
         }
         return scope.manage(r.value)
       }
-      let failed=false
+      let failed=false, refused
       const send=scope.manage(vm.newFunction("exchange",(op,data)=>{
         try{
           check(vm.typeof(op)==="string" && vm.typeof(data)==="string")
           return vm.newString(ui.bridge(vm.getString(op),vm.getString(data)))
-        }catch{failed=true;return vm.newString("null")}
+        }catch(e){
+          // The first refused DOM operation explains every later symptom.
+          failed=true;refused??={op:clip(vm.typeof(op)==="string"?vm.getString(op):"",24),reason:clip(e?.message??"",120)}
+          return vm.newString("null")
+        }
       }))
       const setup=take(vm.evalCode("("+bootstrap.toString()+")"),"invalid bootstrap")
       const web=take(vm.evalCode("("+browser.toString()+")"),"invalid browser")
@@ -242,7 +291,8 @@ function scene(qjs,input,linked,scenario,runtime) {
         for(let i=0;i<100;i++){
           const result=rt.executePendingJobs(256)
           if(result.error){scope.manage(result.error);check(false,"task failed")}
-          check(!rt.hasPendingJob() && performance.now()<deadline && !failed,"pending task or DOM error")
+          check(!failed,"pending task or DOM error",{dom:refused})
+          check(!rt.hasPendingJob() && performance.now()<deadline,"pending task or DOM error")
           const active=call("flush")
           if(!vm.eq(active,vm.true) && !rt.hasPendingJob())return
         }
@@ -265,7 +315,8 @@ function scene(qjs,input,linked,scenario,runtime) {
           frameNo++
           const action={...step}
           if(["click","input"].includes(step.op)){
-            try {action.event=ui.dispatch(step,scenario.hidden)}catch{check(false,"missing or invalid event target")}
+            try {action.event=ui.dispatch(step,scenario.hidden)}
+            catch(e){check(false,"missing or invalid event target",{target:{selector:clip(step.selector,160),reason:clip(e?.message??"",120)}})}
           }
           call("step",scope.manage(vm.newString(quote(action))))
         }
@@ -274,12 +325,14 @@ function scene(qjs,input,linked,scenario,runtime) {
           call("redraw");drain()
         }
         const frame=JSON.parse(vm.getString(call("snapshot")))
-        check(!failed && !frame.unsupported.length,"unsupported browser behavior")
+        check(!failed && !frame.unsupported.length,"unsupported browser behavior",
+          {dom:refused,unsupported:frame.unsupported.slice(0,8).map(x=>clip(x,60))})
         frames.push({...frame,...ui.snapshot(scenario.hidden)})
       }
       const logs=JSON.parse(vm.getString(call("close")))
       drain()
-      check(!failed && logs.length===frames.at(-1).logs.length,"unmount failed or emitted diagnostics")
+      check(!failed && logs.length===frames.at(-1).logs.length,"unmount failed or emitted diagnostics",
+        {dom:refused,logs:logs.slice(frames.at(-1).logs.length,frames.at(-1).logs.length+3).map(x=>clip(x?.text,200))})
       return {frames,loaded,mocked:linked.mocked}
     })
   }finally{ui.close()}

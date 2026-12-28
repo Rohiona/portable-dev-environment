@@ -21,6 +21,10 @@ UNKNOWN = "未確認"
 DOCUMENT = "資料照合"
 PENDING = "検証前"
 BLOCKED = {PENDING, UNKNOWN, REFUTED}
+# Why a check ended without confirming the finding. The first two are results of a
+# completed check. The others mean the finding has not been checked yet.
+NOT_SEEN, CONTRARY = "試した条件では起きず", "指摘と異なる結果"
+UNDECIDED, HALTED = "判定できず", "実行未完了"
 GUIDE = "依存と検証方法は references/verification.md を確認してください。"
 # No shell, arbitrary command, local dependency paths or user-written runner.
 TYPES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -29,6 +33,76 @@ RUNNERS = {"probe.cjs", "bundle-check.cjs", "compare-functions.cjs", "compare-bl
 
 class Unavailable(Problem):
     """A valid request did not yield trustworthy observations."""
+
+
+def _line(value, limit):
+    """One printable line from text that came out of the reviewed tree or its run."""
+    text = "".join(c if c.isprintable() else " " for c in str(value))
+    return " ".join(text.split())[:limit]
+
+
+# Fixed messages the engine raises when a script cannot be played as written.
+HINTS = {
+    "missing request": "台本の resolve / reject が指す番号の通信が、その時点で応答待ちではありません。",
+    "history": "back / forward で動かせる履歴がありません。",
+    "selector must match exactly once": "セレクターに当たる要素が0件か複数です。",
+    "inactive target": "対象か祖先の要素が非表示または無効です。",
+    "unsupported default action": "リンクの遷移やフォーム送信になる要素は操作できません。",
+}
+
+
+def explain(response):
+    """Say what stopped the run and what to correct. A bare code leaves only guessing."""
+    code = _line(response.get("error", ""), 120)
+    detail = response.get("detail")
+    if not isinstance(detail, dict):
+        return code
+
+    def imports(rows):
+        found = []
+        for r in rows[:16] if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            names = [_line(n, 60) for n in r.get("names") or [] if isinstance(n, str)][:16]
+            files = [_line(f, 160) for f in r.get("files") or [] if isinstance(f, str)][:2]
+            more = r.get("more") if type(r.get("more")) is int and r["more"] > 0 else 0
+            found.append(f"\"{_line(r.get('name'), 160)}\"" + (f"（{'、'.join(names)}）" if names else "")
+                         + (f"［{'、'.join(files)}{f' ほか{more}件' if more else ''}］" if files else ""))
+        return "、".join(found)
+
+    parts = [code]
+    if detail.get("missing"):
+        parts.append("読み込めない import　" + imports(detail["missing"]) + "　外部パッケージと収録外のファイルは"
+                     "読み込みません。模擬に同じ指定子で丸括弧内の名前を定義するか、収録済みのファイルを指定してください。"
+                     "角括弧内は import しているファイルです。")
+    if detail.get("incomplete"):
+        parts.append("模擬に足りない名前　" + imports(detail["incomplete"])
+                     + "　その模擬から import される名前をすべて定義してください。")
+    if detail.get("masked"):
+        parts.append("収録済みのファイルと重なる模擬　" + imports(detail["masked"]))
+    thrown = detail.get("thrown")
+    if isinstance(thrown, dict):
+        message = _line(thrown.get("message", ""), 300)
+        kind = _line(thrown.get("name", ""), 40)
+        text = "実行中のエラー　" + (f"{kind}: {message}" if kind else message)
+        at = thrown.get("at")
+        if isinstance(at, dict):
+            text += f"　発生箇所 {_line(at.get('file'), 160)} の「{_line(at.get('code'), 160)}」"
+        elif message in HINTS:
+            text += "　" + HINTS[message]
+        parts.append(text)
+    dom = detail.get("dom")
+    if isinstance(dom, dict):
+        parts.append(f"模擬画面が受け付けない操作　{_line(dom.get('op'), 24)} {_line(dom.get('reason'), 120)}")
+    if isinstance(detail.get("unsupported"), list) and detail["unsupported"]:
+        parts.append("模擬ブラウザーにない機能　" + "、".join(_line(x, 60) for x in detail["unsupported"][:8]))
+    target = detail.get("target")
+    if isinstance(target, dict):
+        why = _line(target.get("reason"), 120)
+        parts.append(f"操作の対象　{_line(target.get('selector'), 160)}　{why}　{HINTS.get(why, '')}".rstrip("　"))
+    if isinstance(detail.get("logs"), list) and detail["logs"]:
+        parts.append("後始末で出た記録　" + " / ".join(_line(x, 200) for x in detail["logs"][:3]))
+    return "　".join(parts)[:1200]
 
 
 def versions():
@@ -174,7 +248,7 @@ def runner(name, data):
         raise Unavailable("検証結果が不完全です。" + GUIDE) from err
     safe_bytes(response, 300_000)
     if response.get("ok") is not True:
-        raise Unavailable("検証を完了できません。" + str(response.get("error", ""))[:120])
+        raise Unavailable("検証を完了できません。" + explain(response))
     return response
 
 
@@ -553,6 +627,16 @@ def state(row):
     return row["state"] if row else PENDING
 
 
+def unfinished(row):
+    """The check reached no conclusion, and the person has not set the finding aside.
+
+    A finding that was run and did not occur is a result. One whose run stopped, or
+    whose script did not hold, has not been checked at all and must not pass in silence.
+    """
+    return bool(row) and row["state"] == UNKNOWN and row["event"] != "defer" \
+        and not row["reason"].startswith((NOT_SEEN, CONTRARY))
+
+
 def show(row):
     if not row:
         return PENDING
@@ -605,7 +689,7 @@ def budget(run):
     return summary(run)
 
 
-def record(run, b, key, spec=None, *, replay=False, reopen=None):
+def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None):
     require(
         (run / "done.json").exists() and policy(run),
         "現行版の資料を使い、提出を確定してから検証してください。",
@@ -621,10 +705,17 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
     event = "probe"
     started = time.monotonic()
     proof = {}
+    # Stopped before any observation: the runner, its inputs, or a script declared as blocked.
+    halted = False
     if reopen:
         require(state(prev) == REFUTED, "反証済みの指摘だけを戻せます。")
         spec = prev["plan"]
-        event, verdict, reason = "reopen", UNKNOWN, "再調査　" + clean(reopen)
+        event, verdict, reason, halted = "reopen", UNKNOWN, "再調査　" + clean(reopen), True
+    elif defer:
+        require(unfinished(prev), "検証で結論が出ていない指摘だけを保留にできます。")
+        spec = prev["plan"]
+        event, verdict = "defer", UNKNOWN
+        reason = "本人の判断で保留　" + clean(defer) + "　保留前　" + prev["reason"][:400]
     else:
         if replay:
             require(prev and prev["event"] == "probe", "再実行する台本がありません。")
@@ -645,15 +736,15 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
         except (KeyError, TypeError, ValueError, OSError) as e:
             raise Problem("検証データや実行環境を確認してください。" + GUIDE) from e
         except Unavailable as exc:
-            verdict, reason = UNKNOWN, str(exc)
-    if verdict == UNKNOWN:
+            verdict, reason, halted = UNKNOWN, str(exc), True
+        halted = halted or "blocked" in spec
+    if verdict == UNKNOWN and event != "defer":
         observed = proof.get("repo", {})
         category = (
-            "試した条件では起きず"
-            if observed.get("state") == "期待どおり"
-            else "判定できず"
-            if observed
-            else "実行未完了"
+            HALTED if halted or not proof
+            else proof["outcome"] if proof.get("outcome") in (NOT_SEEN, CONTRARY)
+            else NOT_SEEN if observed.get("state") == "期待どおり"
+            else UNDECIDED
         )
         reason = f"{category}　{reason}"
     revision = bool(prev and prev["event"] == "probe" and not same(prev["plan"], spec))
@@ -674,4 +765,6 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
     )
     record["id"] = digest(safe_bytes(record, 2_000_000) + os.urandom(16))[:20]
     log(run / "verification.jsonl", record)
-    return f"{key}　{show(record)}\n{budget(run)}"
+    note = ("\n検証で結論が出ていません。このままでは一問一答に進めません。理由を読んで台本を直すか、"
+            "直せない場合は本人に伝えてください。" if unfinished(record) else "")
+    return f"{key}　{show(record)}{note}\n{budget(run)}"

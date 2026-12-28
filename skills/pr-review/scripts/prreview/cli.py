@@ -127,6 +127,9 @@ def parser():
     q = command("reopen", "本人の指示で反証済みの指摘を再調査へ戻す")
     q.add_argument("item")
     q.add_argument("--reason", required=True)
+    q = command("defer", "本人の指示で、検証で結論が出ていない指摘を未確認のまま保留にする")
+    q.add_argument("item")
+    q.add_argument("--reason", required=True)
     command("status", "抜けがないか確認")
     command("resume", "中断したところから表示を再開")
     q = command("amend", "新しい事実で1件だけ訂正、または対象外の題を復帰。標準入力のJSONを使用")
@@ -309,6 +312,9 @@ def _dispatch(args):
         if c == "reopen":
             require(args.reason.strip(), "理由を指定してください。")
             return evidence.record(run, validated_board(run), args.item, reopen=args.reason)
+        if c == "defer":
+            require(args.reason.strip(), "理由を指定してください。")
+            return evidence.record(run, validated_board(run), args.item, defer=args.reason)
         if c == "amend":
             return intake.amend(run, args.item, args.reason, intake.read_json())
         if c == "resume":

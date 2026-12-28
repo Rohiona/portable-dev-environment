@@ -26,8 +26,11 @@ function probe(source, { files, ...options } = {}) {
 function reject(source, options) {
   const r = probe(source, options)
   assert.equal(r.ok, false, JSON.stringify(r).slice(0, 100))
-  assert.deepEqual(Object.keys(r).sort(), ["error", "ok"])
+  // A failure carries a short code and, at most, a bounded description of what stopped it.
+  assert.deepEqual(Object.keys(r).filter((k) => k !== "detail").sort(), ["error", "ok"])
   assert(r.error && r.error.length < 80)
+  assert(JSON.stringify(r.detail ?? null).length < 4000)
+  return r
 }
 
 const observed = probe(`import { get } from "./lib"
@@ -111,7 +114,20 @@ reject('import { get } from "./unit"; export function run() { return get() }', {
 })
 reject('import { absent } from "./unit"; export function run() { try { return absent() } catch { return 2 } }', { mocks })
 reject('import * as x from "./unit"; export function run() { return x.absent?.() ?? true }', { mocks })
-reject('import { readFile } from "node:fs"; export function run() { return readFile }')
+// Name every import that has neither a source file nor a mock, in one response.
+assert.deepEqual(
+  reject(`import { readFile } from "node:fs"
+import fallback, * as extra from "pkg"
+export { again } from "node:fs"
+export function run() { return [readFile, fallback, extra] }`).detail,
+  { missing: [
+    { name: "node:fs", names: ["readFile", "again"], files: [entry], more: 0 },
+    { name: "pkg", names: ["default", "*"], files: [entry], more: 0 },
+  ] })
+assert.deepEqual(
+  reject('import { get } from "./unit"; export function run() { return get() }', {
+    mocks, files: { "src/unit/index.ts": "export function get() { return 9 }" },
+  }).detail, { masked: [{ name: "./unit", names: [], files: [entry], more: 0 }] })
 reject('import { x } from "../../outside"; export function run() { return x() }', {
   mocks: { "../../outside": { x: { return: true } } },
 })

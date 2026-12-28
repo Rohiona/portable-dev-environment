@@ -111,4 +111,92 @@ assert.deepEqual(denied[1].permissions, [{ name: "geolocation", state: "denied" 
 assert.deepEqual(denied[1].positions, [])
 assert.equal(denied[1].text, "denied")
 
+// A stopped run says what to correct: every unresolved import at once, every name a
+// mock lacks, and the statement that threw. A bare code leaves the caller guessing.
+function stop(source, { mocks, available, files = {}, steps = [] } = {}) {
+  const entry = "screen.tsx"
+  const input = { entry, reactVersion: "18.3.1", files: { [entry]: source, ...files }, mocks, available,
+    cases: [{ args: [{ steps }] }] }
+  const child = spawnSync(process.execPath, ["--no-warnings", worker], {
+    input: JSON.stringify(input), encoding: "utf8", timeout: 15000,
+  })
+  assert.equal(child.status, 0, child.error?.message ?? child.stderr)
+  assert.equal(child.stderr, "")
+  const result = JSON.parse(child.stdout)
+  assert(JSON.stringify(result).length < 6000)
+  return result
+}
+
+const absent = stop(`import { format } from "./label"
+import "pkg-two"
+export default function Card() { return <p>{format("a")}</p> }`, {
+  files: { "label.ts": `import { a, b } from "pkg-one"
+import c, * as all from "pkg-two"
+import type { Shape } from "types-only"
+export const format = (x: string): Shape => a(x) + b(x) + c(x) + all.d(x)` },
+})
+assert.equal(absent.ok, false)
+assert.equal(absent.error, "missing dependency")
+assert.deepEqual(absent.detail, { missing: [
+  { name: "pkg-one", names: ["a", "b"], files: ["label.ts"], more: 0 },
+  { name: "pkg-two", names: ["default", "*"], files: ["label.ts", "screen.tsx"], more: 0 },
+] })
+
+const partial = stop(`import { a, b, c } from "lib"
+export default function Card() { return <p>{a()}{b()}{c()}</p> }`, {
+  mocks: { lib: { a: { kind: "return", value: "x" } } },
+})
+assert.equal(partial.error, "incomplete mock")
+assert.deepEqual(partial.detail,
+  { incomplete: [{ name: "lib", names: ["b", "c"], files: ["screen.tsx"], more: 0 }] })
+
+// The parent asks for the next files. It also learns which import of the entry pulls in the most.
+const wide = stop(`import { one } from "./near"
+import { two } from "./far"
+export default function Card() { return <p>{one}{two}</p> }`, {
+  files: { "far.ts": 'export { two } from "./deep"', "near.ts": "export const one = 1" },
+  available: ["deep.ts"],
+})
+assert.deepEqual(wide.needed, ["deep.ts"])
+assert.deepEqual(wide.fanout, [{ name: "./far", files: 2 }, { name: "./near", files: 1 }])
+
+const broken = stop(`export default function Card() {
+  const state: any = undefined
+  return <p>{state.title}</p>
+}`)
+assert.equal(broken.ok, false)
+assert.equal(broken.detail.thrown.name, "TypeError")
+assert.deepEqual(broken.detail.thrown.at, { file: "screen.tsx", code: 'return React.createElement("p", null, state.title);' })
+
+// An effect cleanup is the last thing to run. Name the call that failed there.
+const cleanup = stop(`import { useEffect } from "react"
+export default function Card() {
+  useEffect(() => () => { (document.documentElement as any).release("lock") }, [])
+  return <p>ready</p>
+}`)
+assert.match(cleanup.error, /^UI close failed/)
+assert.equal(cleanup.detail.thrown.name, "TypeError")
+assert.match(cleanup.detail.thrown.at.code, /release\("lock"\)/)
+
+const lost = stop("export default function Card() { return <p>x</p> }",
+  { steps: [{ op: "click", selector: "#absent" }] })
+assert.equal(lost.error, "missing or invalid event target")
+assert.equal(lost.detail.target.selector, "#absent")
+
+// Product code sets an inline style and clears it again, usually in a cleanup.
+const [styled] = render(`import { useEffect, useState } from "react"
+export default function Card() {
+  const [seen, setSeen] = useState("start")
+  useEffect(() => {
+    const style = document.documentElement.style
+    style.setProperty("overflow-anchor", "none")
+    const set = style.getPropertyValue("overflow-anchor")
+    const old = style.removeProperty("overflow-anchor")
+    setSeen([set, old, style.getPropertyValue("overflow-anchor"), style.removeProperty("absent")].join("|"))
+    return () => { style.removeProperty("overflow-anchor") }
+  }, [])
+  return <p>{seen}</p>
+}`, { steps: [] })
+assert.equal(styled[0].text, "none|none||")
+
 console.log("OK")

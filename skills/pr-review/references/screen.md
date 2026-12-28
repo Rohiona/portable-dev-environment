@@ -74,7 +74,7 @@
 ```
 
 - observe は最終状態の text（表示文字列の連結）、visible（文字列配列）、url、alerts、requests、positions、permissions、timers、calls、readings のいずれか。配列の `length` や `requests.0.status` も指定可能。途中の画面が重要ならその操作で台本を終える。
-- 警告・エラーが想定される場合は problem / control ごとに `"logs":[{"level":"error","text":"…"}]` を指定。通信、位置取得、タイマーが保留中の観測は、待機状態自体が検証対象のときに限り `"pending":"応答前の表示を調べる"` のように理由を示す。
+- 警告・エラーが想定される場合は problem / control ごとに `"logs":[{"level":"error","text":"…"}]` を指定。通信、位置取得、タイマーが保留中の観測は、待機状態自体が検証対象のときに限り `"pending":"応答前の表示を調べる"` のように理由を示す。どちらかに当たって止まると、実際に出たログの level と text、待機中の通信の index と URL、タイマーが無くなるまでに進める時間が理由に出る。そのとおりに `logs` と操作を直す。
 - 問題と対照を新しい環境で動かし、逆順でも再実行。変更前にも同じ台本を適用する。一致した場合でも「条件付き再現」が上限。対照の不成立、結果の揺れ、想定外の警告やエラー、実行環境の不足は未確認。許可された範囲で設定や入力を整えて再試行する。実機に依存する事項は明示する。
 
 ## 補助操作と模擬
@@ -82,6 +82,7 @@
 - `ui.handlers` に `[{"file":"src/actions.ts","name":"choose","id":"action"}]` を渡すと、選択したエクスポートを呼ぶテスト用ボタンを追加する。任意の args は JSON 配列。これは画面にそのボタンが設置できることの証明には使えない。
 - `ui.readers` には同じ形式の file、name、任意の args を指定する。各状態で呼ぶ副作用のない読み取り関数に限る。戻り値は readings に入る。navigate の reader 番号と field を指定すると、取得した文字列を url の末尾に加える。
 - `ui.mocks` はモジュール指定子ごとの export 定義。例は `{"transport":{"load":{"kind":"request"}}}`。request は URL とオプションを受けて Promise を返し、resolve の value をそのまま返す。標準の fetch は Response を模擬する。通信先への実要求は行わない。
+- 外部パッケージは読み込まない。対象とその依存が import する外部の指定子は、すべて模擬で定義する。指定子は import に書かれた文字列と同じにする。相対指定子も使え、同じ文字列の import すべてに効く。その模擬から import される名前は全部定義する。default import は `default` の名前で定義する。足りない指定子と名前は、止まった理由に一度に全部出る。読み方は[検証が止まったとき](verification.md#検証が止まったとき)。
 - kind は value（指定した value）、return（value を返す関数。when で第1引数の一致条件、otherwise で不一致時の値）、request、stringify、children（子要素を通す）、error（例外クラス）、throw、search（検索パラメータを返す関数）、path（パスを返す関数）。検証対象そのものや問題の判定は模擬しない。模擬・補助関数のある台本には `mock_basis` で根拠行を示す。
 
-React と React DOM の固定版を QuickJS 上で実行する。jsdom には限定した DOM 操作とデータだけを渡す。PR の設定やスクリプトはホストで起動しない。実ブラウザーのレイアウト、外部CSS、インラインスクリプト、フォーム送信、リンクの既定遷移、実機の権限画面、DB、実通信、未処理の Promise 拒否の検出は対象外。記録には生の応答や本文を入れ得るため、実データやトークンを入力しない。
+React と React DOM の固定版を QuickJS 上で実行する。jsdom には限定した DOM 操作とデータだけを渡す。要素の style は値の代入と setProperty・getPropertyValue・removeProperty を扱う。PR の設定やスクリプトはホストで起動しない。実ブラウザーのレイアウト、外部CSS、インラインスクリプト、フォーム送信、リンクの既定遷移、実機の権限画面、DB、実通信、未処理の Promise 拒否の検出は対象外。記録には生の応答や本文を入れ得るため、実データやトークンを入力しない。

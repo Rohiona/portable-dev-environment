@@ -156,6 +156,14 @@ async function main() {
     c.tick(10)
     return [first, calls, new Date().getTime() - start, c.snapshot().timers]
   }), [[5], [5, 10, "x", 11, 16], 19, 0])
+  // A waiting timer reports how long it still has, soonest first, and whether it repeats.
+  assert.deepEqual(run({}, (c) => {
+    setTimeout(() => {}, 300)
+    setInterval(() => {}, 50)
+    c.tick(20)
+    const { timers, waits } = c.snapshot()
+    return [timers, waits]
+  }), [2, [{ ms: 30, every: 50 }, { ms: 280, every: 0 }]])
   assert.deepEqual(run({}, (c) => {
     try { history.pushState(null, "", "//other.invalid/") } catch {}
     try { setTimeout("alert(1)", 0) } catch {}

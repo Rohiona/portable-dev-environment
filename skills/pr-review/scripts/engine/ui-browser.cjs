@@ -386,10 +386,14 @@ module.exports = function browser(bridge, initial) {
   })
   Object.defineProperty(win, "location", { get: () => location, set: (value) => move(value) })
   function snapshot() {
+    // How long each waiting timer still has, soonest first. A check that stops on a
+    // waiting timer can then say how far the script must advance the clock.
+    const waits = [...timers.values()].map((t) => ({ ms: t.due - now, every: t.repeat }))
+      .sort((a, b) => a.ms - b.ms).slice(0, 8)
     return {
       url: path(current()), alerts: [...alerts], requests: requests.map((r) => ({ ...r, headers: [...r.headers] })),
       positions: positions.map((r) => ({ ...r })), permissions: permissions.map((r) => ({ ...r })),
-      now, timers: timers.size, unsupported: [...unsupported],
+      now, timers: timers.size, waits, unsupported: [...unsupported],
     }
   }
   return { move, go, position, tick, request, settle, clearAlerts() { alerts.length = 0 }, snapshot }
