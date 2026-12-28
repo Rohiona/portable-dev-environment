@@ -278,6 +278,85 @@ class Screen(unittest.TestCase):
         self.assertIn("problem 側　タイマー 1件　",observed(plan(),final("load",timers=1),final("loaderror"),
                                                     final("load",timers=1))["reason"])
 
+    def test_declared_wait_with_only_timers_left_is_measured(self):
+        # Every call is answered and only timers are left. Declaring a wait does not pass the
+        # screen as it stands: the clock is moved here and the observed value is compared.
+        tree=evidence.artifact(self.root,load(self.root/"source.json"),"tree-id.json")
+        spec=plan()
+        spec["ui"]={"entry":"src/notice.tsx"}
+        for k,quiet in (("problem",True),("control",False)):
+            spec[k]["scenario"]["props"]={"quiet":quiet}
+            spec[k]["pending"]="失敗直後の表示を調べる"
+        logs=screen.experiment(self.root,tree,spec,"repo")["observations"]["problem"]["frames"][-1]["logs"]
+        for k in ("problem","control"):spec[k]["logs"]=logs
+        # The text is read before the notice has changed it, and the timers go on to change it.
+        spec["problem"].update(expected="loadfailed",failure="loadidle")
+        spec["control"]["expected"]="loadidle"
+        early=screen.experiment(self.root,tree,spec,"repo")
+        self.assertEqual(early["state"],"問題を観測")
+        self.assertEqual(early["after_timers"],{"problem":{"ms":300,"same":False,"after":"load"},
+                                                "control":{"ms":300,"same":False,"after":"loadfailed"}})
+        self.assertEqual(screen._timing(early),"　タイマーが動く前の画面で判定。problem 側　300 ミリ秒進めると観測は \"load\" に変わります"
+                         "　control 側　300 ミリ秒進めると観測は \"loadfailed\" に変わります")
+        # What is observed here does not depend on those timers, so nothing is added to the result.
+        spec["observe"]="requests.length"
+        spec["problem"].update(expected=2,failure=1)
+        spec["control"]["expected"]=1
+        steady=screen.experiment(self.root,tree,spec,"repo")
+        self.assertEqual(steady["state"],"問題を観測")
+        self.assertEqual(steady["after_timers"],{k:{"ms":300,"same":True} for k in ("problem","control")})
+        self.assertEqual(screen._timing(steady),"")
+        # The earlier version is run for comparison only and is not measured.
+        self.assertNotIn("after_timers",screen.experiment(self.root,tree,spec,"before"))
+        # A call left unanswered is what a declared wait is for. Nothing is moved.
+        card=plan()
+        for k in ("problem","control"):
+            card[k]["scenario"]["steps"].pop()
+            card[k]["pending"]="応答前の表示を調べる"
+            card[k]["expected"]="loadstart"
+        card["problem"]["failure"]="load"
+        self.assertNotIn("after_timers",screen.experiment(self.root,tree,card,"repo"))
+
+    def test_declared_wait_says_when_the_clock_could_not_be_moved(self):
+        spec=plan()
+        for k in ("problem","control"):spec[k]["pending"]="表示の直後を調べる"
+        once=dict(timers=1,waits=[{"ms":5,"every":0}])
+        result=observed(spec,final("load",**once),final("loaderror",**once),final("load",**once))
+        self.assertEqual(result["after_timers"],{k:{"known":False} for k in ("problem","control")})
+        self.assertIn("problem 側　進めた後の観測は確かめられていません",screen._timing(result))
+        # A repeating timer never runs out, so there is nothing to move.
+        loop=dict(timers=1,waits=[{"ms":40,"every":40}])
+        self.assertNotIn("after_timers",observed(spec,final("load",**loop),final("loaderror",**loop),final("load",**loop)))
+
+    def test_same_result_before_needs_a_control_that_shows_something_else(self):
+        self.submit()
+        # The control shows something else, and the earlier version gives the same two results.
+        # That contradicts "new in this change", so the check stops.
+        told=plan()
+        for k in ("problem","control"):told[k]["scenario"]["props"]["silent"]=False
+        told["control"]["scenario"]["steps"].pop()
+        told["control"]["pending"]="応答前の表示を調べる"
+        told["problem"].update(expected="loadfailed",failure="loaderror")
+        told["control"]["expected"]="loadstart"
+        said=t.send("probe",self.key,"chat-1",stdin=told)
+        self.assertIn("判定できず　変更前の観測が提出内容と異なります。",said)
+        self.assertEqual(json.loads(t.send("evidence",self.key,"chat-1"))[-1]["proof"]["comparison"],"以前から")
+        # The control is expected to show what the failure shows. A version without the feature
+        # gives that result too, so the earlier run is kept as a fact and settles nothing.
+        flat=plan()
+        for k in ("problem","control"):flat[k]["scenario"]["steps"]=[]
+        flat["problem"].update(expected="loaderror",failure="loadstart")
+        flat["control"]["expected"]="loadstart"
+        said=t.send("probe",self.key,"chat-1",stdin=flat)
+        self.assertIn("条件付き再現",said)
+        self.assertIn("比較不可　変更前の制約 "+evidence.SAME_AS_CONTROL,said)
+        proof=json.loads(t.send("evidence",self.key,"chat-1"))[-1]["proof"]
+        self.assertEqual((proof["before"]["state"],proof["comparison"]),("問題を観測","比較不可"))
+        self.assertEqual(proof["comparison_reason"],evidence.SAME_AS_CONTROL)
+        view=t.send("next",self.key)
+        self.assertIn("変更（資料上の見立て）",view)
+        self.assertIn("変更前の制約 変更前も観測は同じ。",view)
+
 
 if __name__=="__main__":
     unittest.main()

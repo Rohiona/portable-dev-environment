@@ -213,6 +213,20 @@ class Evidence(unittest.TestCase):
         # The problem was observed but the record cannot be judged as written. Do not drop it.
         self.assertIn("判定できず", send("next", self.key, result=2))
 
+    def test_same_result_before_needs_a_control_that_differs(self):
+        self.finish()
+        one = dict(args=[[3]], expected=0, failure=1)
+        # Both versions return 1 for one item and 2 for two. The earlier fault is shown.
+        self.assertIn("訂正後", self.probe(template(problem=one, control=dict(args=[[3, 4]], expected=2))))
+        self.assertEqual(self.entry()["proof"]["comparison"], "以前から")
+        # The control is expected to return what the failure returns. A version that never
+        # handled the case returns that too, so the earlier run settles nothing.
+        said = self.probe(template(problem=one, control=dict(args=[[5]], expected=1)))
+        self.assertIn("変更前の制約 変更前も観測は同じ。", said)
+        entry = self.entry()
+        self.assertEqual((entry["state"], entry["proof"]["before"]["state"]), ("再現済み", "問題を観測"))
+        self.assertEqual(entry["proof"]["comparison"], "比較不可")
+
     def test_inherited_paths_are_loaded_from_the_same_snapshot(self):
         self.finish(cli.finding(refs=["repo/src/alias.ts:2"]))
         self.assertIn("再現済み", self.probe(template(entry="src/alias.ts")))

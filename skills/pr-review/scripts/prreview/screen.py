@@ -226,21 +226,49 @@ def _logged(rows):
 
 
 def _settle(run,tree,ui,scene,side,waits):
-    """How far the clock must move after the last step before no one-shot timer is left.
+    """How far the clock must move after the last step before no one-shot timer is left,
+    and the screen at that time.
 
     A timer can register the next one when it runs, so the time left on the timers seen
     now is not the answer. Replay the same script with the clock moved on and look again,
     a few times at most. None when that does not tell.
     """
-    total=0
+    total,frame=0,None
     for _ in range(4):
         once=[w["ms"] for w in waits if not w["every"]]
-        if not once:return total
+        if not once:return total,frame
         total+=max(once)
         more=dict(scene,steps=[*scene["steps"],dict(op="tick",ms=total)])
-        try:waits=simulate(run,tree,ui,[more],side)["results"][0]["frames"][-1].get("waits",[])
+        try:frame=simulate(run,tree,ui,[more],side)["results"][0]["frames"][-1]
         except Problem:return None
+        waits=frame.get("waits",[])
     return None
+
+
+def _after_timers(run,tree,spec,scene,side,last):
+    """What the observed value does once the timers left on the last screen have run.
+
+    A declared wait is for an answer that has not come. Where every answer is in and only
+    timers are left, the declaration alone would let a screen pass in the middle of a change,
+    so the clock is moved here. None when there is nothing to move.
+    """
+    if not any(not w["every"] for w in last.get("waits",[])):return None
+    done=_settle(run,tree,spec["ui"],scene,side,last["waits"])
+    if not done:return dict(known=False)
+    ms,frame=done
+    try:now,after=observe(last,spec["observe"]),observe(frame,spec["observe"])
+    except ev.Unavailable:return dict(ms=ms,known=False)
+    return dict(ms=ms,same=True) if ev.same(now,after) else dict(ms=ms,same=False,after=after)
+
+
+def _timing(result):
+    """Say so when the verdict was read off a screen that its own timers go on to change."""
+    notes=[]
+    for k,m in result.get("after_timers",{}).items():
+        if m.get("same"):continue
+        notes.append(f"{k} 側　"+(f"{m['ms']} ミリ秒進めると観測は {ev._line(json.dumps(m['after'],ensure_ascii=False),70)} に変わります"
+                                 if "after" in m else "進めた後の観測は確かめられていません"))
+    return "　タイマーが動く前の画面で判定。"+"　".join(notes) if notes else ""
 
 
 def _waiting(last,settle=None):
@@ -292,7 +320,7 @@ def experiment(run,tree,spec,side):
             noise.append(f"{k} 側　実際 {_logged(actual)}　台本 {_logged(case.get('logs',[]))}")
         if not case.get("pending"):
             # The earlier version runs the same script only for comparison, so it is not measured.
-            measure=(lambda waits,scene=case["scenario"]:_settle(run,tree,spec["ui"],scene,side,waits)) if side=="repo" else None
+            measure=(lambda waits,scene=case["scenario"]:(_settle(run,tree,spec["ui"],scene,side,waits) or [None])[0]) if side=="repo" else None
             waiting=_waiting(last,measure)
             if waiting:idle.append(f"{k} 側　{waiting}")
     if noise or idle:
@@ -306,6 +334,15 @@ def experiment(run,tree,spec,side):
                    "通信は resolve / reject、位置情報は position、タイマーは tick で進めてから観測します。"
                    "応答前の画面そのものを調べるときだけ pending に理由を書きます。"]
         return dict(result,state="不成立",reason="　".join(said))
+    if side=="repo":
+        moved={}
+        for k in order:
+            last=result["observations"][k]["frames"][-1]
+            answered=not any(x["status"]=="pending" for x in [*last["requests"],*last["positions"]])
+            if spec[k].get("pending") and answered and last["timers"]:
+                after=_after_timers(run,tree,spec,spec[k]["scenario"],side,last)
+                if after:moved[k]=after
+        if moved:result["after_timers"]=moved
     for k in order:
         value=observe(result["observations"][k]["frames"][-1],spec["observe"])
         result["actual" if k=="problem" else "control"]=value
@@ -344,8 +381,10 @@ def verify(run,info,tree,item,spec,proof):
     if new['state']!="問題を観測":
         return ev.UNKNOWN,new.get("reason","試した条件では再現しませんでした。")
     proof['comparison']={"問題を観測":"以前から","期待どおり":"今回から"}.get(old["state"],"比較不可")
+    if proof['comparison']=="以前から" and ev.same(control["expected"],prob["failure"]):
+        proof['comparison'],proof['comparison_reason']="比較不可",ev.SAME_AS_CONTROL
     stated={"はい":"以前から","いいえ":"今回から"}.get(item["body"].get("before_answer"))
     if stated and proof["comparison"] not in (stated,"比較不可"):
         return ev.UNKNOWN,"変更前の観測が提出内容と異なります。訂正後に再検証してください。"
     version = new["react"]["actual"]["react"]
-    return ev.CONDITIONAL,f"React / React DOM {version} と jsdom の模擬画面で対照と再実行を確認。実機・実通信は未確認。"
+    return ev.CONDITIONAL,f"React / React DOM {version} と jsdom の模擬画面で対照と再実行を確認。実機・実通信は未確認。"+_timing(new)

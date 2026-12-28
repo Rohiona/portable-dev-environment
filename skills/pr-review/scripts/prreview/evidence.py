@@ -25,6 +25,12 @@ BLOCKED = {PENDING, UNKNOWN, REFUTED}
 # completed check. The others mean the finding has not been checked yet.
 NOT_SEEN, CONTRARY = "試した条件では起きず", "指摘と異なる結果"
 UNDECIDED, HALTED = "判定できず", "実行未完了"
+# The earlier version shows the failure, but the control is expected to show the same thing.
+# A version that did not have the feature yet gives that result too, so it settles nothing.
+SAME_AS_CONTROL = (
+    "変更前も観測は同じ。ただし対照の期待値が問題の観測値と同じで、"
+    "機能がまだ無かっただけでも同じ結果になるため、以前からの問題とは決めません。"
+)
 GUIDE = "依存と検証方法は references/verification.md を確認してください。"
 # No shell, arbitrary command, local dependency paths or user-written runner.
 TYPES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -431,6 +437,8 @@ def behavior(run, info, tree, item, spec, proof):
         proof["comparison"] = {"問題を観測": "以前から", "期待どおり": "今回から"}.get(
             old["state"], "比較不可"
         )
+        if proof["comparison"] == "以前から" and same(control["expected"], prob["failure"]):
+            proof["comparison"], proof["comparison_reason"] = "比較不可", SAME_AS_CONTROL
         stated = {"はい": "以前から", "いいえ": "今回から"}.get(item["body"].get("before_answer"))
         if stated and proof["comparison"] not in (stated, "比較不可"):
             return UNKNOWN, "変更前の観測が提出内容と異なります。訂正後に再検証してください。"
@@ -662,7 +670,9 @@ def show(row):
         )
     if "comparison" in proof:
         s.append("前後比較 " + proof["comparison"])
-        if "ui" in spec and proof["comparison"] == "比較不可":
+        if "comparison_reason" in proof:
+            s.append("変更前の制約 " + proof["comparison_reason"])
+        elif "ui" in spec and proof["comparison"] == "比較不可":
             reason = proof.get("before", {}).get("reason")
             if reason:
                 s.append("変更前の制約 " + reason[:180])
