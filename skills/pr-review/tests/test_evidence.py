@@ -1,0 +1,243 @@
+"""Exercise the public review workflow using only an offline Git repository."""
+
+import json
+import shutil
+import unittest
+
+import test_cli as cli
+from test_builds import TREE
+from test_cli import send
+
+
+def template(**overrides):
+    return dict(
+        dict(
+            entry="src/items.ts",
+            symbol="count",
+            basis="desc.md:1",
+            problem=dict(args=[[]], expected=0, failure=1),
+            control=dict(args=[[3]], expected=1),
+        ),
+        **overrides,
+    )
+
+
+class Evidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cli.setUpModule()
+        cls.addClassCleanup(cli.tearDownModule)
+        # Create one pair of git trees. Tests receive independent copies of the frozen run.
+        custom = {
+            **TREE,
+            "src/items.ts": 'import { amount } from "./amount"\nexport function count(x:number[]){return amount(x)}\n',
+            "src/amount.ts": "export const amount = (x:number[]) => x.length",
+            "src/notify.ts": 'import { emit } from "channel"\n'
+            'export async function notify(flag:boolean){if(flag) { console.warn("send"); emit("ping"); }}',
+            "src/alias.ts": 'import { amount } from "@/amount"\nexport const count = (x:number[]) => amount(x)',
+            "src/missing.ts": 'import { load } from "unavailable"\nexport const count = () => load()',
+        }
+        for file, body in custom.items():
+            path = cli.REPO / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        cli.git("add", "--", ".")
+        cli.git("commit", "-qm", "before")
+        path = cli.REPO / "src/math"
+        path.mkdir()
+        (cli.REPO / "src/math.ts").rename(path / "index.ts")
+        (cli.REPO / "src/amount.ts").write_text(custom["src/amount.ts"] + " || 1")
+        cli.git("add", "--", "src")
+        cli.git("commit", "-qm", "after")
+        cls.frozen = cli.RUNS / cli.start_again()
+
+    def setUp(self):
+        self.key = self._testMethodName
+        self.run = cli.RUNS / self.key
+        shutil.copytree(self.frozen, self.run)
+
+    def finish(self, *entries):
+        plan = json.loads((self.run / "input/plan.json").read_text())
+        checks = [
+            dict(id=f"問い{i + 1}", result="未確認", note="確認中。")
+            for i in range(len(plan["questions"]))
+        ]
+        send(
+            "submit",
+            self.key,
+            "--finish",
+            stdin=dict(
+                about=cli.about(),
+                checked=[p["id"] for p in plan["packets"]],
+                checks=checks,
+                findings=list(entries) or [cli.finding()],
+            ),
+        )
+
+    def probe(self, spec, item="chat-1", result=0):
+        return send("probe", self.key, item, stdin=spec, result=result)
+
+    def entry(self, key="chat-1"):
+        return json.loads(send("evidence", self.key, key))[-1]
+
+    def test_proof_gate_and_revision(self):
+        self.probe(template(), result=2)
+        self.finish(cli.finding(), cli.finding(key="next", title="別の表示"))
+        self.assertIn("再現済み", self.probe(template()))
+        self.assertIn("chat-2", send("next", self.key, result=2))
+        send("resume", self.key, result=2)
+        self.probe(dict(blocked="実機が必要", setup="検証端末を用意する"), "chat-2")
+        view = send("next", self.key)
+        self.assertIn("V1", view)
+        self.assertIn("今回から", view)
+        self.assertNotIn("別の表示", view)
+        rec = self.entry()
+        proof = rec["proof"]
+        self.assertIn("src/amount.ts", proof["repo"]["sources"])
+        self.assertIn("typescript", proof["tools"])
+        self.assertEqual(proof["before"]["actual"], 0)
+        self.assertEqual(proof["repo"]["actual"], 1)
+        self.assertEqual(proof["repo"]["observations"], proof["repo"]["replay"])
+        self.assertIn("再現済み", send("probe", self.key, "chat-1", "--replay"))
+        self.assertNotEqual(rec["id"], self.entry()["id"])
+        send("answer", self.key, "V1", "fix", "依頼", result=2)
+        self.assertIn("V2", send("resume", self.key))
+        send("answer", self.key, "V2", "fix", "依頼")
+        self.assertIn("再現済み", send("selected", self.key))
+        send("change", self.key, "chat-1", "ask", "質問に変える")
+        self.assertIn("再現済み", send("selected", self.key))
+        self.probe(template(), result=2)
+        send(
+            "amend", self.key, "chat-1", "--reason", "別の条件を確認", stdin=dict(when="全員が対象")
+        )
+        self.assertIn("chat-1", send("next", self.key, result=2))
+        self.assertEqual(json.loads(send("selected", self.key)), {})
+        send("probe", self.key, "chat-1", "--replay", result=2)
+        self.assertIn("検証端末", send("list", self.key))
+
+    def test_refutation_needs_positive_basis_and_can_reopen(self):
+        self.finish(cli.finding(when="2件渡す場合", title="2件でも必ず3件になる"))
+        ok = template(problem=dict(args=[[1, 2]], expected=2, failure=3), assertion="always")
+        negative = dict(
+            ok, refute=dict(reason="2件ならそのまま件数を返す。", source="repo/src/items.ts:2")
+        )
+        self.probe(negative, result=2)
+        self.assertIn("未確認", self.probe(ok))
+        self.assertIn("反証済み", self.probe(negative))
+        self.assertIn("2件なら", send("list", self.key))
+        self.assertIn("今提示できる指摘はありません", send("next", self.key))
+        send("reopen", self.key, "chat-1", "--reason", "空の条件も検証")
+        self.assertIn("再調査", send("evidence", self.key))
+        self.probe(template())
+        self.assertIn("V1", send("next", self.key))
+
+    def test_mock_call_count_and_log(self):
+        self.finish(
+            cli.finding(
+                refs=["repo/src/notify.ts:2"],
+                before_answer="はい",
+                before_refs=["before/src/notify.ts:2"],
+            )
+        )
+        spec = template(
+            entry="src/notify.ts",
+            symbol="notify",
+            problem=dict(args=[False], expected=1, failure=0),
+            control=dict(args=[True], expected=1),
+            mocks={"channel": {"emit": {"return": None}}},
+            watch={"module": "channel", "symbol": "emit"},
+        )
+        self.probe(spec, result=2)
+        spec.update(condition="通知先の呼び出しだけ観測", mock_basis="repo/src/notify.ts:1")
+        self.assertIn("呼び出し順", self.probe(spec))
+        spec["control"]["calls"] = [
+            dict(module="channel", symbol="emit", args=["ping"], threw=False)
+        ]
+        self.assertIn("警告", self.probe(spec))
+        spec["control"]["logs"] = [dict(level="warn", text="send")]
+        self.assertIn("条件付き再現", self.probe(spec))
+        self.assertIn("模擬の出典", send("next", self.key))
+
+    def test_shortcuts_and_tampering(self):
+        self.finish()
+        for spec in (
+            dict(fact="空は1件", basis="desc.md:1"),
+            template(command="run"),
+            template(files=["../src/items.ts"]),
+            template(basis="desc.md:90"),
+            template(control=dict(args=[[]], expected=0)),
+            template(
+                mocks={"./amount": {"amount": {"return": 1}}},
+                condition="仮定",
+                mock_basis="desc.md:1",
+            ),
+            template(problem=dict(args=[[]], expected=1, failure=1)),
+        ):
+            self.probe(spec, result=2)
+        self.assertEqual(json.loads(send("evidence", self.key, "chat-1")), [])
+        self.assertIn("未確認", self.probe(template(control=dict(args=[[3]], expected=True))))
+        (self.run / "input/repo/src/amount.ts").write_text("export const amount = () => 1")
+        self.probe(template(), result=2)
+        (self.run / "input/tree-id.json").write_text("{}")
+        self.probe(template(), result=2)
+
+    def test_different_history_needs_amendment(self):
+        self.finish(cli.finding(before_answer="はい"))
+        self.assertIn("訂正後", self.probe(template()))
+        self.assertEqual(self.entry()["state"], "未確認")
+
+    def test_inherited_paths_are_loaded_from_the_same_snapshot(self):
+        self.finish(cli.finding(refs=["repo/src/alias.ts:2"]))
+        self.assertIn("再現済み", self.probe(template(entry="src/alias.ts")))
+        self.assertEqual(
+            set(self.entry()["proof"]["repo"]["sources"]),
+            {"src/tsconfig.json", "base.json", "src/alias.ts", "src/amount.ts"},
+        )
+
+    def test_missing_dependency_is_not_refutation(self):
+        self.finish(cli.finding(refs=["repo/src/missing.ts:2"]))
+        self.assertIn("未確認", self.probe(template(entry="src/missing.ts")))
+        self.assertIn("missing dependency", send("list", self.key))
+        send("more", self.key, "chat-1", result=2)
+
+    def test_document_only(self):
+        self.finish(
+            cli.finding(
+                size="コードは変えない",
+                touch=["desc.md:1"],
+                refs=["desc.md:1"],
+                tests="足さなくてよい",
+                fix="説明に条件を記す。",
+            )
+        )
+        self.probe(dict(fact="0件の条件が書かれていない", basis="desc.md:2"), result=2)
+        self.assertIn(
+            "資料照合", self.probe(dict(fact="0件の条件が書かれていない", basis="desc.md:1"))
+        )
+        self.assertIn("資料照合", send("next", self.key))
+
+    def test_build_from_analysis_to_display(self):
+        self.finish(cli.finding(refs=["repo/src/use.ts:1"]))
+        self.assertIn("B1 ビルド", send("context", self.key, "questions"))
+        self.assertIn("src/math/index.ts", send("context", self.key, "builds"))
+        spec = dict(build="B1", basis="repo/worker/compile.js:6")
+        self.probe(dict(spec, build="B99"), result=2)
+        self.assertIn("条件付き再現", self.probe(spec))
+        rec = self.entry()["proof"]
+        self.assertEqual(rec["repo"], rec["replay"])
+        self.assertTrue(rec["repo"]["fixedFailed"] and rec["repo"]["controlPassed"])
+        self.assertIn("全体ビルドは未確認", send("next", self.key))
+
+    def test_legacy_runs_retain_prior_rules(self):
+        meta = self.run / "source.json"
+        before = json.loads(meta.read_text())
+        before.pop("verification")
+        meta.write_text(json.dumps(before))
+        self.finish()
+        self.assertIn("旧形式", send("status", self.key))
+        self.assertIn("V1", send("next", self.key))
+        self.probe(template(), result=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

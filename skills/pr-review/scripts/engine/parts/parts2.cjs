@@ -56,10 +56,11 @@ while (G.length > K) { G.sort((a, b) => b.w - a.w); const x = G.pop(); let b = n
 G.sort((a, b) => F.indexOf(a.f[0]) - F.indexOf(b.f[0]))
 // ---- 担当ごとの、周りのコードの頼みと、つながりの一覧 ----
 const where = (t) => `${file(t)}:${L.line(t)}`, ref = (t) => `${path.basename(file(t))}:${name1(t)}`, named = (t) => name1(t) !== "(式)" && !name1(t).includes("{")
+const likePairs = []
 const groups = G.map((g) => {
   const us = U.filter((u) => g.f.includes(u.file)).sort((a, b) => a.n - b.n), T = [...new Set(us.flatMap(topsOf))], ask = [], note = [], seen = new Set(), def = (t, why) => { if (chg.has(t) || seen.has(t) || !named(t)) return; seen.add(t); ask.push([why, `def: ${ref(t)}`]) }
   for (const t of T) { const u = [...(users.get(t) ?? [])].filter((x) => !chg.has(x) && !(name1(x) === "(式)" && x.getSourceFile() === t.getSourceFile())); if (u.length && named(t)) { ask.push([1, `callers: ${ref(t)}`]); note.push(`\`${name1(t)}\`（${where(t)}）を使う、変えていない所：${u.slice(0, 6).map((x) => `\`${name1(x)}\`（${where(x)}）`).join("、")}${u.length > 6 ? ` ほか${u.length - 6}か所` : ""}`) } }
-  for (const t of T) for (const [c, x] of like(t)) { def(x, 2); note.push(`\`${name1(t)}\`（${where(t)}）と似た、変えていない処理：\`${name1(x)}\`（${where(x)}。似ている度合い ${c.toFixed(2)}）`) }
+  for (const t of T) for (const [c, x] of like(t)) { likePairs.push([t, x, c]); def(x, 2); note.push(`\`${name1(t)}\`（${where(t)}）と似た、変えていない処理：\`${name1(x)}\`（${where(x)}。似ている度合い ${c.toFixed(2)}）`) }
   const tb = new Set(); for (const t of T) for (const x of io.get(t) ?? []) if (/^[書読]./.test(x) && x !== "書き込み") tb.add(x.slice(1))
   for (const k of [...tb].sort()) { const o = [...tab.get(k)].filter((t) => !chg.has(t)), w = o.filter((t) => io.get(t).has("書" + k)), r = o.filter((t) => !io.get(t).has("書" + k)); if (o.length) note.push(`表 \`${k}\` を触る、変えていない所：書くのは ${w.slice(0, 5).map((x) => `\`${name1(x)}\`（${where(x)}）`).join("、") || "なし"}、読むのは ${r.slice(0, 4).map((x) => `\`${name1(x)}\`（${where(x)}）`).join("、") || "なし"}${r.length > 4 ? ` ほか${r.length - 4}` : ""}`); if (T.some((t) => io.get(t)?.has("書" + k) || io.get(t)?.has("読" + k))) w.slice(0, 3).forEach((x) => def(x, 4)) }
   for (const t of T) for (const x of uses.get(t) ?? []) if (!chg.has(x) && hasFn(x)) def(x, !/\.tsx$/.test(file(x)) && acts(x) ? 3 : 5)
@@ -70,6 +71,11 @@ const result = { units: U.map(({ top, tops, long, ...u }) => ({ ...u, w: Math.ro
 if (process.argv.includes("--observations")) {
   result.observations = []
   result.warnings = []
+  try {
+    result.dry = require("./dry.cjs")(L, DIFF, S, likePairs, users)
+  } catch {
+    result.dry = { issues: [], warnings: ["重複候補を取得できません。差分と周辺の関数を確認してください。"] }
+  }
   try {
     const { links, limited } = require("./related.cjs")(L, DIFF, S)
     result.related = links

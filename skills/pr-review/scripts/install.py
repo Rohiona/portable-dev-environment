@@ -5,6 +5,7 @@ import argparse
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,19 @@ def deps():
         if path.is_symlink():
             raise ValueError(f"依存先がリンクになっています。{path}")
     with tempfile.TemporaryDirectory(prefix="review-install-") as tmp:
-        env = dict(os.environ, npm_config_userconfig=os.path.join(tmp, "empty"),
+        # An enclosing npm workspace or the caller's npm script must not redirect ci.
+        ignore = {
+            "node_options", "node_path", "npm_config_global", "npm_config_prefix",
+            "npm_config_workspace", "npm_config_userconfig", "npm_config_globalconfig",
+        }
+        env = {k: v for k, v in os.environ.items() if k.lower() not in ignore}
+        env.update(npm_config_userconfig=os.path.join(tmp, "empty"),
                    npm_config_globalconfig=os.devnull, npm_config_update_notifier="false")
-        subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-                       cwd=SKILL, check=True, env=env)
+        subprocess.run(
+            ["npm", "ci", "--prefix", str(SKILL), "--workspaces=false",
+             "--ignore-scripts", "--no-audit", "--no-fund"],
+            cwd=SKILL, check=True, env=env,
+        )
     flags = ["--no-deps", "--only-binary=:all:", "--require-hashes", "--target",
              str(SKILL / ".deps/python"), "--upgrade", "-r", "requirements.txt"]
     if shutil.which("uv"):
@@ -99,7 +109,7 @@ def main():
     p = argparse.ArgumentParser(description="pr-review の依存関係を導入してリンクを作ります。")
     p.add_argument("--codex", action="store_true", help="Codex 用に登録")
     p.add_argument("--claude", action="store_true", help="Claude Code 用に登録")
-    p.add_argument("--deps-only", action="store_true", help="ライブラリだけ導入")
+    p.add_argument("--deps-only", action="store_true", help="登録を変えず、固定した依存を再導入して点検")
     p.add_argument("--offline", action="store_true", help="導入済みのライブラリを点検しリンクだけ作成")
     p.add_argument("--replace", action="store_true", help="既存のリンクや旧版スキルを退避して移行")
     a = p.parse_args()
@@ -112,7 +122,11 @@ def main():
     todo = plan(home, clients, a.replace) if clients else []
     if not a.offline:
         deps()
-    subprocess.run([CLI, "verify"], check=True, cwd=SKILL)
+    try:
+        subprocess.run([CLI, "verify"], check=True, cwd=SKILL)
+    except subprocess.CalledProcessError as exc:
+        command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--deps-only"])
+        raise ValueError(f"点検に失敗しました。依存関係が不足している場合は {command} で再導入できます。") from exc
     if clients:
         connect(home, todo)
 

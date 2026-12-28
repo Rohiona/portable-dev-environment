@@ -112,6 +112,7 @@ class Bundle(unittest.TestCase):
             self.assertFalse(json.loads(cli.send("selected", key)))
             self.assertIn("同じ版", cli.send(*args))
             self.assertNotIn("===== overview", cli.send(*args))
+            cli.confirm(key)
             self.assertIn("V1", cli.send("next", key))
 
 

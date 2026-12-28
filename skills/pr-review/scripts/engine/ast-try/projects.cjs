@@ -7,7 +7,7 @@ const ts = require("typescript")
 // The controller supplies a filtered, immutable text snapshot. Index it once.
 // Only paths in these sets can reach readFileSync, including through references,
 // extends, DIRS and aliases. Never follow links or inspect installed packages.
-function indexSnapshot(root) {
+function indexSnapshot(root, includeJS = false) {
   if (!fs.lstatSync(root).isDirectory()) throw new Error("Expected a snapshot directory")
   const sources = new Set(), configs = new Set(), directories = new Set([root])
   for (const dir of directories) {
@@ -16,7 +16,7 @@ function indexSnapshot(root) {
       if (entry.isDirectory()) {
         if (!/^(node_modules|vendor|dist|build|coverage|\.next|\.git)$/i.test(name)) directories.add(file)
       } else if (entry.isFile()) {
-        if (/\.(tsx?|[mc]ts)$/.test(name)) sources.add(file)
+        if (/\.(tsx?|[mc]ts)$/.test(name) || (includeJS && /\.(jsx?|[mc]js)$/.test(name))) sources.add(file)
         else if (name.endsWith(".json")) configs.add(file)
       }
     }
@@ -26,14 +26,14 @@ function indexSnapshot(root) {
 
 // Read only resolution settings. Ignore package-based extends, plugins, includes
 // and other compiler options. A child's paths object replaces the inherited one.
-function configReader(configs) {
+function configReader(configs, readText = (file) => fs.readFileSync(file, "utf8")) {
   const cache = new Map()
   return function read(file, depth = 0) {
     if (!configs.has(file) || depth >= 32) return {}
     if (cache.has(file)) return cache.get(file)
     cache.set(file, {}) // Break cycles before following parent configs.
     const dir = path.dirname(file)
-    const { config } = ts.readConfigFile(file, () => fs.readFileSync(file, "utf8"))
+    const { config } = ts.readConfigFile(file, () => readText(file))
     const result = {}
     for (const parent of [config?.extends].flat()) {
       if (typeof parent !== "string" || !/^\.\.?\//.test(parent)) continue
@@ -74,7 +74,7 @@ module.exports = function createProgram(root, dirs, strictNullChecks = false) {
   const readFile = (p) => sources.has(p) ? fs.readFileSync(p, "utf8") : undefined
   const host = {
     fileExists: (p) => sources.has(p),
-    directoryExists: (p) => directories.has(p),
+    directoryExists: (p) => directories.has(path.resolve(p)),
     readFile,
     getSourceFile(file, version) {
       const text = readFile(file)
@@ -120,3 +120,6 @@ module.exports = function createProgram(root, dirs, strictNullChecks = false) {
   }
   return ts.createProgram(files, options, host)
 }
+
+module.exports.indexSnapshot = indexSnapshot
+module.exports.configReader = configReader

@@ -379,7 +379,14 @@ def board(run, repo):
         if e["t"] in ("about", "about-rejected")
     ]
     ab = [e for e in ab if e["t"] == "about"] or ab
+    verified = {
+        i: shown["verification"]
+        for i, event in live.items()
+        for shown in event["shown"]
+        if shown["id"] == i and "verification" in shown
+    }
     return {
+        "verified": verified,
         "cut": cut,
         "open": o,
         "like": like,
@@ -460,7 +467,7 @@ def vis(a, full=False):
     ]  # その表示で見せる指摘。代表が先頭。答えの対象も、画面の文も、ここから作る
 
 
-def note_view(run, a, full=False, mode=None, text=None, number=None):
+def note_view(run, a, full=False, mode=None, text=None, number=None, verification=None):
     v = number or next_view(run)
     event = {
         "v": v,
@@ -471,6 +478,8 @@ def note_view(run, a, full=False, mode=None, text=None, number=None):
     }
     if text is not None:
         event["text"] = text
+    if verification is not None:
+        event["verification"] = verification
     log(run + "/shown.jsonl", event)
     return v
 
@@ -502,6 +511,8 @@ def answer(run, repo, vs, action, says, note=None, only=None):
                 f"表示 {v} の {i} は、もう答え済みか、中身が変わった。見せ直す"
             )
             sh[i] = {**x, "q": now[i][1], "v": sorted({*sh.get(i, {}).get("v", []), v})}
+            if "verification" in history[v]:
+                sh[i]["verification"] = history[v]["verification"]
     assert sh and (only is None or set(sh) == set(only)), "その指摘はこの表示に含まれていません"
     save(run, action, says, list(sh.values()), views=vs, **({"note": note} if note else {}))
 
@@ -538,7 +549,11 @@ def change(
         run,
         action,
         says,
-        [{"id": i, "sha": B["X"][i]["sha"], "q": q} for i, q in held(B, t)],
+        [
+            {"id": i, "sha": B["X"][i]["sha"], "q": q,
+             **({"verification": B["verified"][i]} if i in B["verified"] else {})}
+            for i, q in held(B, t)
+        ],
         change=t,
     )
 

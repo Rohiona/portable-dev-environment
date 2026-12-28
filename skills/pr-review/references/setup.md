@@ -4,7 +4,7 @@ macOS または Linux で Python 3.10 以上、Node.js 20 以上、npm、uv ま�
 
 ## 導入
 
-長く使うチェックアウトのルートから実行する。
+このツールを置いたチェックアウトのルートから実行する。
 
 ```sh
 python3 skills/pr-review/scripts/install.py --codex
@@ -13,11 +13,22 @@ python3 skills/pr-review/scripts/install.py --codex
 ```
 
 - Claude Code にも使うなら `--claude` を加える。Claude Code だけの場合は `--claude` のみを指定する。実行中のアプリがスキルを読み直さない場合は新しいセッションを開く。
-- インストーラーは npm と uv（なければ pip）で TypeScript と Lark をスキル内に導入する。依存関係の版とハッシュは固定している。Terraform の構文解析には同梱の python-hcl2 の文法とライセンスを使う。Terraform の実行やプロバイダーの設定は不要。
+- npm で TypeScript、GitHub Actions 解析用の yaml、限定ビルド用の esbuild-wasm、隔離実行用の QuickJS（`quickjs-emscripten-core` と `@jitl/quickjs-wasmfile-release-sync`）を導入する。Lark は uv（なければ pip）で導入する。Terraform の構文解析には同梱の python-hcl2 の文法とライセンスを使う。
+- CI のロック更新を調べる[対照実験](verification.md)だけは、導入済みの Terraform または Node.js と npm を使う。標準のインストール先、mise、tfenv、nvm の導入済み実体を探す。版の切り替えや自動ダウンロード、実プロバイダーの設定は行わない。
 - CLI は `~/.local/bin/pr-review`、スキルは `~/.codex/skills/pr-review` や `~/.claude/skills/pr-review` から同じチェックアウトへリンクする。コマンドを名前で呼ぶには `~/.local/bin` を PATH に含める。
 - 既存のリンクや旧版の単体スキルがある場合は一度止まる。中身を確認し、移行するときだけ `--replace` を加える。旧版スキルのディレクトリはそのまま残し、その中のファイルをリンクに切り替える。以前の登録は `~/.local/share/pr-review/backups/` に保存する。無関係なファイルがあるディレクトリは移動しない。
-- 別のチェックアウトに切り替えるときは移行先から同じコマンドを `--replace` 付きで実行し、リンクの切り替えを確認してから古いチェックアウトを片付ける。通常の更新はリンク先に反映される。依存関係を更新したら導入コマンドを再実行する。
-- 登録せず試すなら `--deps-only` を指定し、`skills/pr-review/scripts/pr-review` を直接使う。依存を導入済みの環境でリンクだけを作る場合は `--offline` を加える。
+- 別のチェックアウトに切り替えるときは移行先から同じコマンドを `--replace` 付きで実行し、リンクの切り替えを確認してから古いチェックアウトを片付ける。通常の更新はリンク先に反映される。
+- 依存を導入済みの環境でリンクだけを作る場合は `--offline` を加える。点検に失敗するとリンクの変更前に止まる。
+
+## 依存関係の点検と更新
+
+`skills/pr-review/scripts/pr-review verify` で、保存済みのレビューを開かずにローカルの依存と動作を点検できる。更新で依存が増えた場合や、未導入・版違いを指摘された場合は、このツールのチェックアウトのルートから次を実行する。
+
+```sh
+python3 skills/pr-review/scripts/install.py --deps-only
+```
+
+`package-lock.json` と `requirements.txt` に固定した版とハッシュを使い、`skills/pr-review/node_modules` を作り直し、`skills/pr-review/.deps/python` を更新する。最後に `verify` が自動で走る。登録先のリンクやレビュー対象のリポジトリは変更しない。登録せずに使う場合もこの手順で準備し、`skills/pr-review/scripts/pr-review` を直接実行する。
 
 ## 試す
 
@@ -31,6 +42,12 @@ pr-review start --repo ./path/to/repository --pr 42 --brief
 ローカルの比較にはコミット済みの2版を使う。`--repo` が英数字から始まる単独の名前なら `~/Projects` 直下から探す。相対パスには `./` を付ける。既定で保存済みの同じ版は再開する。更新後の解析器で作り直す場合は `--new` を加える。手元の履歴が足りない PR は `--fetch` を明示すると一時領域で取得する。
 
 TypeScript の関連コードは初期資料に収まる範囲で抜粋する。必要な箇所の取得や担当ごとの資料の作り方は[関連コードと分担](parts.md)を参照する。
+
+## 構造と処理の重複
+
+DRYの候補検出と実行比較はこのスキルの依存だけで使える。登録済みのアーキテクチャ検査を併用する場合は、同じチェックアウトの [architecture-check](../../architecture-check/SKILL.md) と、そこに固定された依存も必要。未導入の場合はそのディレクトリで `npm ci --ignore-scripts --no-audit --no-fund` を実行する。登録設定、Gitフック、保存済みの基準はこの操作では変わらない。
+
+チーム規約に基づくレビュー専用の追加規則は [構造と重複の照合](structure.md) を参照する。解析器を更新しても過去の回答と証拠は元の回に残る。新方式での比較には `start --new` を使う。
 
 ## この端末だけに置くデータ
 
