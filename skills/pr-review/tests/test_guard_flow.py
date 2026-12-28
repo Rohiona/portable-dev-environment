@@ -57,11 +57,10 @@ export function d(m:Model) {return m.label || "empty"}
         self.assertIn("異なる扱い 2か所", cli.send("status", key))
         cli.send("submit", key, stdin=dict(about=cli.about(), checked=["P1"]))
         cli.send("finish", key, result=2)
-        cli.send(
-            "submit",
-            key,
-            stdin=dict(checks=[dict(id="問い1", result="未確認", note="入力の仕様を確認する。")]),
-        )
+        open_check = dict(id="問い1", result="未確認", note="入力の仕様を確認する。")
+        refused = cli.send("submit", key, stdin=dict(checks=[dict(open_check, occurs="ない")]), result=2)
+        self.assertIn("利用先ごとの行き先が付いた問いだけで使います", refused)
+        cli.send("submit", key, stdin=dict(checks=[open_check]))
         cli.send("finish", key)
         self.assertFalse(json.loads(cli.send("selected", key)))
         self.assertIn("入力の仕様を確認する。", cli.send("list", key))
@@ -105,6 +104,40 @@ export function draft(v?: string) {
         for ref in ("repo/src/kind.ts:1", "repo/src/shown.ts:3", "repo/src/draft.ts:3"):
             self.assertIn(ref, shown_text)
         self.assertIn("分け方が異なる関数 1件", cli.send("status", key))
+        # The question says where to read each caller, and a denial answers caller by caller.
+        self.assertIn("repo/src/shown.ts:3　利用先の範囲 2-6 行。判定の行 3、4、5。null のとき 4 行へ入る。", shown_text)
+        self.assertIn("repo/src/draft.ts:3　利用先の範囲 2-4 行。", shown_text)
+        n = plan["questions"].index(found[0]) + 1
+        deny = dict(id=f"問い{n}", result="反例なし", note="下書きの数は表示の有無を変えない。")
+        absent = dict(deny, note="repo/src/draft.ts:3 に空の値は入ってこない。")
+        said = cli.send("submit", key, stdin=dict(checks=[absent]), result=2)
+        self.assertIn("outcomes に利用先ごとの結果と根拠の行が必要です", said)
+        self.assertIn("入ってこないことは、反例なしの理由になりません", said)
+        places = [
+            dict(site="repo/src/shown.ts:3", result="null なら 0 を返す。", refs=["repo/src/shown.ts:4"]),
+            dict(site="repo/src/draft.ts:3", result="null でも 2 を返す。", refs=["repo/src/draft.ts:3"]),
+        ]
+        full = dict(deny, outcomes=places, reason="目的が違う", occurs="不明")
+        elsewhere = dict(places[1], refs=["repo/src/kind.ts:2"])
+        for change, why in (
+            (dict(outcomes=places[:1]), "outcomes に次の利用先がありません。repo/src/draft.ts:3"),
+            (dict(outcomes=[places[0], elsewhere]), "範囲 repo/src/draft.ts:2-4 の行がありません"),
+            (dict(outcomes=[places[0], dict(places[1], result="不明")]), "最後に何が起きるか"),
+            (dict(reason="入ってこない"), "reason は「結果が同じ」「目的が違う」のどちらか"),
+            (dict(occurs="来ない"), "occurs に"),
+        ):
+            self.assertIn(why, cli.send("submit", key, stdin=dict(checks=[{**full, **change}]), result=2))
+        log = cli.RUNS / key / "review/chat/out.jsonl"
+        last = lambda: [e for e in map(json.loads, log.read_text().splitlines()) if e["t"] == "check"][-1]
+        # A caller that could not be followed stays open, with what was followed so far.
+        partial = dict(id=f"問い{n}", result="未確認", note="下書きの先を追えていない。", outcomes=places[:1], occurs="ない")
+        cli.send("submit", key, stdin=dict(checks=[partial]))
+        self.assertEqual(last()["result"], "未確認")
+        self.assertIn("［その値が返る入力は「ない」］　repo/src/shown.ts:3＝null なら 0 を返す。（repo/src/shown.ts:4）", last()["note"])
+        cli.send("submit", key, stdin=dict(checks=[full]))
+        self.assertEqual(last()["result"], "反例なし")
+        self.assertIn("下書きの数は表示の有無を変えない。　［目的が違う。その値が返る入力は「不明」］", last()["note"])
+        self.assertIn("／repo/src/draft.ts:3＝null でも 2 を返す。（repo/src/draft.ts:3）", last()["note"])
         # A caller that only joins the others raises nothing.
         self.commit({"draft.ts": draft.replace('kind(v) === "photo" ? 1 : 2', '!kind(v) ? 0 : kind(v) === "photo" ? 1 : 2')})
         again = cli.send("start", "--repo", cli.REPO, "--base", "HEAD~2", "--new").split()[0]

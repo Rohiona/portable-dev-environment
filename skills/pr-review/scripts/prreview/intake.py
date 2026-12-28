@@ -53,6 +53,8 @@ ID = re.compile(r"[A-Za-z0-9_-]{1,52}")
 REF = re.compile(r"(?:(repo|before)/)?(.+):([1-9]\d*)(?:-([1-9]\d*))?")
 
 ALLOWED_KEYS = {"about", "checked", "findings", "checks", "omitted"}
+SAME = ("結果が同じ", "目的が違う")
+OCCURS = ("ある", "ない", "不明")
 SHORTS = {"title": 70, "brief": 60, "when": 60, "fix": 60, "decide": 60, "risk": 60, "unsure": 60}
 RETRY_WORK = "この提出の checked と omitted は未登録です。訂正して再提出してください。"
 
@@ -174,6 +176,75 @@ def tool(run, args, path=None):
         "記録時に問題がありました。status で確認して同じ内容を再提出してください。",
     )
     return text
+
+
+def traced(run, question, check):
+    """A question that compares places is denied place by place, never by saying
+    the value does not come up. Fold the answer into the note the person reads."""
+    places = {t["ref"]: t for t in question["trace"]}
+    names = "、".join(places)
+    denied = check["result"] == "反例なし"
+    given = check.get("outcomes")
+    if not denied:
+        require("reason" not in check, "reason は反例なしのときだけ書きます。")
+        if given is None and "occurs" not in check:
+            return check
+    require(
+        (given is None and not denied)
+        or (isinstance(given, list) and given and all(isinstance(x, dict) for x in given)),
+        "この問いの反例なしには、outcomes に利用先ごとの結果と根拠の行が必要です。利用先は "
+        + names
+        + "。その値が返る入力が入ってこないことは、反例なしの理由になりません。"
+        "結果が違い、目的の違いで説明できなければ反例あり、追い切れなければ未確認にします。",
+    )
+    seen = {}
+    for x in given or []:
+        require(
+            set(x) == {"site", "result", "refs"} and x["site"] in places and x["site"] not in seen,
+            "outcomes の各件は site、result、refs を指定し、site には問いの利用先を1回ずつ書きます。利用先は "
+            + names,
+        )
+        text = x["result"]
+        require(
+            isinstance(text, str)
+            and text.isprintable()
+            and len(text) <= 160
+            and text.strip().rstrip("。．.").strip().casefold() not in NO_DECISION,
+            "outcomes の result に、その値が返ったあと最後に何が起きるかを160字以内で書いてください。",
+        )
+        proof = x["refs"]
+        require(
+            isinstance(proof, list) and proof and all(isinstance(r, str) for r in proof),
+            "outcomes の refs に根拠の行が必要です。",
+        )
+        for r in proof:
+            ref(run, r, "repo")
+        scope = places[x["site"]]["scope"]
+        file, first, last = REF.fullmatch(scope).group(2, 3, 4)
+        require(
+            any(
+                m[2] == file and int(m[3]) <= int(last) and int(m[4] or m[3]) >= int(first)
+                for m in map(REF.fullmatch, proof)
+            ),
+            f"{x['site']} の根拠に、その利用先の範囲 {scope} の行がありません。",
+        )
+        seen[x["site"]] = f"{x['site']}＝{text.strip()}（{'、'.join(proof)}）"
+    if denied:
+        missing = [k for k in places if k not in seen]
+        require(not missing, "outcomes に次の利用先がありません。" + "、".join(missing))
+        require(
+            check.get("reason") in SAME,
+            "reason は「結果が同じ」「目的が違う」のどちらかです。"
+            "結果が違い、目的の違いで説明できなければ反例ありにします。",
+        )
+    require(
+        check.get("occurs") in OCCURS,
+        "occurs に、その値が返る入力が今の作りで入ってくるかを「ある」「ない」「不明」で書いてください。",
+    )
+    head = (check["reason"] + "。" if denied else "") + "その値が返る入力は「" + check["occurs"] + "」"
+    rest = {k: v for k, v in check.items() if k not in ("outcomes", "reason", "occurs")}
+    note = str(rest.get("note", "")).strip()
+    return {**rest, "note": "　".join(x for x in (note, f"［{head}］", "／".join(seen.values())) if x)}
 
 
 def validate_omissions(run, items):
@@ -430,6 +501,14 @@ def submit(run, payload, *, part=None):
                     isinstance(check.get("note"), str)
                     and check["note"].strip().rstrip("。．.").strip().casefold() not in NO_DECISION,
                     "未確認点または否定できる根拠を記載してください。",
+                )
+            question = plan["questions"][int(check["id"][2:]) - 1]
+            if question.get("trace"):
+                check = traced(run, question, check)
+            else:
+                require(
+                    not ({"outcomes", "reason", "occurs"} & set(check)),
+                    "outcomes・reason・occurs は、利用先ごとの行き先が付いた問いだけで使います。",
                 )
             if check["result"] == "反例なし" or check.get("refs"):
                 proof = check.get("refs", [])

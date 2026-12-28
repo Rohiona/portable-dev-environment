@@ -374,7 +374,8 @@ def context(run, topic, page_no):
 
 
 def question_text(i, q):
-    return f"問い{i}　{q['title']}\n{q['fact']}\n{q['ask']}"
+    trail = "".join("\n" + step for step in q.get("trail", []))
+    return f"問い{i}　{q['title']}\n{q['fact']}{trail}\n{q['ask']}"
 
 
 def unit_line(x):

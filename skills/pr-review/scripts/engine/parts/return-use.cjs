@@ -69,6 +69,12 @@ function split(blocks, keys) {
   })
 }
 
+// A value that returns or throws here does not go on to the tests below.
+const leaves = (s) =>
+  ts.isReturnStatement(s) ||
+  ts.isThrowStatement(s) ||
+  (ts.isBlock(s) && s.statements.length > 0 && leaves(s.statements[s.statements.length - 1]))
+
 function owner(n) {
   for (let p = n.parent; p; p = p.parent) {
     if (ts.isSourceFile(p) || ts.isFunctionLike(p)) return p
@@ -85,16 +91,68 @@ function label(decl) {
   return name && ts.isIdentifier(name) ? name.text : undefined
 }
 
+// `whole` is the statement the value leaves through when this side returns.
+function entry(keys, first, last, whole) {
+  const e = { keys, from: line(first), to: lastLine(last), pos: first.pos }
+  if (whole && leaves(last)) {
+    const fn = owner(whole)
+    e.gone = [fn.pos, fn.end, whole.end]
+  }
+  return e
+}
+
+// The lines one value enters, in order, leaving out what follows a return.
+function entered(site, value) {
+  const gone = [],
+    lines = []
+  for (const b of site.branches.filter((x) => x.keys.includes(value)).sort((x, y) => x.pos - y.pos)) {
+    if (gone.some(([from, to, after]) => b.pos >= after && b.pos >= from && b.pos < to)) continue
+    lines.push(b.from === b.to ? "" + b.from : b.from + "-" + b.to)
+    if (b.gone) gone.push(b.gone)
+  }
+  return [...new Set(lines)]
+}
+
 function reader(checker) {
+  // Where the values on each side of one test go next. Only shapes whose two
+  // sides are plain to read leave an entry; from any other test the reviewer
+  // reads on by hand.
+  function branch(site, cond, yes) {
+    let no = site.keys.filter((k) => !yes.includes(k))
+    yes = site.keys.filter((k) => yes.includes(k))
+    let c = cond
+    for (;;) {
+      const p = c.parent
+      if (ts.isParenthesizedExpression(p)) c = p
+      else if (ts.isPrefixUnaryExpression(p) && p.operator === K.ExclamationToken) {
+        c = p
+        ;[yes, no] = [no, yes]
+      } else break
+    }
+    const p = c.parent
+    const put = (keys, node, whole) => {
+      if (node && keys.length) site.branches.push(entry(keys, node, node, whole))
+    }
+    if (ts.isIfStatement(p) && p.expression === c) put(yes, p.thenStatement, p), put(no, p.elseStatement, p)
+    else if (ts.isConditionalExpression(p) && p.condition === c) put(yes, p.whenTrue), put(no, p.whenFalse)
+    else if (ts.isBinaryExpression(p) && p.left === c) {
+      const op = p.operatorToken.kind
+      if (op === K.AmpersandAmpersandToken) put(yes, p.right)
+      else if (op === K.BarBarToken || op === K.QuestionQuestionToken) put(no, p.right)
+    }
+  }
+
   // Record what one place does with the value: a test divides the values,
   // anything else passes the value on, where it may be divided further.
   function use(site, e) {
     while (ts.isParenthesizedExpression(e.parent)) e = e.parent
     const p = e.parent
-    const test = (keys) => {
+    // `cond` is true for `keys` when `holds`, and for every other value when not.
+    const test = (keys, cond, holds) => {
       site.blocks = split(site.blocks, keys)
       site.lines.add(line(p))
       site.tests++
+      branch(site, cond, holds ? keys : site.keys.filter((k) => !keys.includes(k)))
     }
     const pass = () => {
       site.open = true
@@ -105,28 +163,29 @@ function reader(checker) {
         const key = fixed(p.left === e ? p.right : p.left, checker)
         if (key === undefined) return pass()
         const loose = op === K.EqualsEqualsToken || op === K.ExclamationEqualsToken
-        return test(loose && ABSENT.includes(key) ? ABSENT : [key])
+        const equal = op === K.EqualsEqualsEqualsToken || op === K.EqualsEqualsToken
+        return test(loose && ABSENT.includes(key) ? ABSENT : [key], p, equal)
       }
       if (p.left !== e) return pass()
-      if (op === K.AmpersandAmpersandToken) return test(FALSY)
-      if (op === K.BarBarToken) return test(FALSY), pass()
-      if (op === K.QuestionQuestionToken) return test(ABSENT), pass()
+      if (op === K.AmpersandAmpersandToken) return test(FALSY, e, false)
+      if (op === K.BarBarToken) return test(FALSY, e, false), pass()
+      if (op === K.QuestionQuestionToken) return test(ABSENT, e, false), pass()
       return pass()
     }
-    if (ts.isPrefixUnaryExpression(p) && p.operator === K.ExclamationToken) return test(FALSY)
+    if (ts.isPrefixUnaryExpression(p) && p.operator === K.ExclamationToken) return test(FALSY, e, false)
     if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p)) && p.expression === e)
-      return test(FALSY)
-    if ((ts.isConditionalExpression(p) || ts.isForStatement(p)) && p.condition === e) return test(FALSY)
+      return test(FALSY, e, false)
+    if ((ts.isConditionalExpression(p) || ts.isForStatement(p)) && p.condition === e) return test(FALSY, e, false)
     if (ts.isSwitchStatement(p) && p.expression === e) return cases(site, p)
     if (ts.isCallExpression(p) && p.arguments.length === 1 && p.arguments[0] === e) {
       const f = p.expression
-      if (ts.isIdentifier(f) && f.text === "Boolean") return test(FALSY)
+      if (ts.isIdentifier(f) && f.text === "Boolean") return test(FALSY, p, false)
       if (ts.isPropertyAccessExpression(f) && f.name.text === "includes") {
         let list = f.expression
         while (ts.isParenthesizedExpression(list) || ts.isAsExpression(list)) list = list.expression
         if (ts.isArrayLiteralExpression(list)) {
           const keys = list.elements.map((item) => fixed(item, checker))
-          if (keys.length && !keys.includes(undefined)) return test(keys)
+          if (keys.length && !keys.includes(undefined)) return test(keys, p, true)
         }
       }
       return pass()
@@ -138,7 +197,9 @@ function reader(checker) {
   // Labels that share one body are handled together. Labels that share a body
   // with default stay with the values the switch does not name.
   function cases(site, sw) {
-    const groups = []
+    const groups = [],
+      bodies = [],
+      named = []
     let pending = [],
       withDefault = false
     for (const clause of sw.caseBlock.clauses) {
@@ -147,15 +208,22 @@ function reader(checker) {
         const key = fixed(clause.expression, checker)
         if (key === undefined) return void (site.open = true)
         pending.push(key)
+        named.push(key)
       }
-      if (clause.statements.length) {
+      const body = clause.statements
+      if (body.length) {
         if (!withDefault && pending.length) groups.push(pending)
+        bodies.push({ keys: pending, rest: withDefault, first: body[0], last: body[body.length - 1] })
         pending = []
         withDefault = false
       }
     }
     if (!withDefault && pending.length) groups.push(pending)
     for (const keys of groups) site.blocks = split(site.blocks, keys)
+    for (const b of bodies) {
+      const keys = site.keys.filter((k) => b.keys.includes(k) || (b.rest && !named.includes(k)))
+      if (keys.length) site.branches.push(entry(keys, b.first, b.last, sw))
+    }
     site.lines.add(line(sw))
     site.tests++
   }
@@ -182,6 +250,30 @@ function reader(checker) {
 function describe(blocks) {
   return blocks.map((b) => b.join("・")).join("／")
 }
+
+// One line per place: where to read, and where each value goes when that is plain.
+function route(t) {
+  const groups = new Map()
+  for (const e of t.enters) {
+    const key = e.lines.join("、")
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(e.value)
+  }
+  const parts = [...groups].map(([lines, values]) =>
+    lines
+      ? values.join("・") + " のとき " + lines + " 行へ入る"
+      : values.join("・") + " だけが入る分岐は機械では取り出せない。判定の行の先を読む",
+  )
+  return t.ref + "　利用先の範囲 " + t.scope.split(":").pop() + " 行。判定の行 " + t.tests.join("、") + "。" + parts.join("。") + "。"
+}
+
+const ASK =
+  "扱いが分かれる値の組について、利用先ごとに、その値が返ったあと最後に何が起きるかを行で追う。" +
+  "画面に何が出るか、何が実行されるか、何が保存されるかを、利用先ごとに書く。" +
+  "結果が利用先で違い、利用先の目的の違いで説明できなければ、反例ありにして指摘を出す。" +
+  "結果が同じか、目的の違いで説明できるときだけ反例なしにし、outcomes に利用先ごとの結果と根拠の行を書く。" +
+  "その値が返る入力が今の作りで入ってこないことは、反例なしの理由にならない。" +
+  "入ってくるかどうかは occurs に「ある」「ない」「不明」で別に書く。追い切れない利用先があれば未確認にする。"
 
 function analyze(program, root, changes) {
   const metrics = { functions: 0, wide: 0, sites: 0, questions: 0, pairs: 0 }
@@ -242,8 +334,21 @@ function analyze(program, root, changes) {
         // Calls with the same arguments in one top-level statement read the
         // same value: their tests together are one treatment.
         const key = file + "\n" + top(n).pos + "\n" + n.arguments.map((a) => a.getText()).join(",")
-        if (!sites.has(key))
-          sites.set(key, { file, edit, ref: "repo/" + file + ":" + line(n), blocks: [target.keys], lines: new Set(), tests: 0, open: false })
+        if (!sites.has(key)) {
+          const whole = top(n)
+          sites.set(key, {
+            file,
+            edit,
+            ref: "repo/" + file + ":" + line(n),
+            keys: target.keys,
+            scope: [line(whole), lastLine(whole)],
+            blocks: [target.keys],
+            branches: [],
+            lines: new Set(),
+            tests: 0,
+            open: false,
+          })
+        }
         const site = sites.get(key)
         for (let i = line(n); i <= lastLine(n); i++) site.lines.add(i)
         follow(site, n)
@@ -296,6 +401,16 @@ function analyze(program, root, changes) {
       .slice(0, 3)
       .map(([a, b]) => a + " と " + b)
       .join("、")
+    // For each place, where each value of a differing pair goes after the test.
+    const paired = target.keys.filter((k) => pairs.some((pair) => pair.includes(k)))
+    const trace = [...involved]
+      .sort((a, b) => a.ref.localeCompare(b.ref, "en"))
+      .map((s) => ({
+        ref: s.ref,
+        scope: "repo/" + s.file + ":" + s.scope[0] + "-" + s.scope[1],
+        tests: [...s.lines].sort((a, b) => a - b),
+        enters: paired.map((value) => ({ value, lines: entered(s, value) })),
+      }))
     questions.push({
       kind: "戻り値の扱い",
       category: "return-use",
@@ -304,6 +419,8 @@ function analyze(program, root, changes) {
       pairs,
       sites: fresh.map((s) => ({ ref: s.ref })),
       peers: [...old.map((s) => s.ref), target.ref],
+      trace,
+      trail: trace.map(route),
       title: "戻り値　" + target.name + " の値の分け方が利用先で異なる",
       fact:
         "宣言 " +
@@ -317,9 +434,7 @@ function analyze(program, root, changes) {
         (pairs.length > 3 ? " ほか" + (pairs.length - 3) + "組" : "") +
         "。" +
         (old.length ? "今回の変更にかかる利用先は " + refs(fresh) + "。" : "ここに挙げた利用先は、どれも今回の変更にかかる。"),
-      ask:
-        "同じ扱いにまとめた値が、その利用先に実際に届くか。届くなら、別々に扱う利用先と結果が食い違わないか、" +
-        "利用者に何が見えるかを確かめる。目的が違い、まとめてよい利用先は、その理由を確かめる。",
+      ask: ASK,
     })
   }
   questions.sort((a, b) => a.declaration.localeCompare(b.declaration, "en"))

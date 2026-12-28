@@ -85,6 +85,19 @@ assert.match(q.fact, /null／"photo"／"stock"|"photo"／null／"stock"|null／"
 assert.match(q.fact, /"photo"／(null・"stock"|"stock"・null)/)
 assert.doesNotMatch(JSON.stringify(q), /data-src|hidden/)
 assert.match(q.fact, /どれも今回の変更にかかる。$/)
+// Each place comes with where to read and where the differing values go.
+const at = (question, file) => question.trace.find((t) => t.ref === "repo/" + file + ":3")
+const enters = (t) => Object.fromEntries(t.enters.map((e) => [e.value, e.lines]))
+assert.deepEqual(q.trace.map((t) => t.ref), ["repo/" + shown + ":3", "repo/" + draft + ":3"])
+assert.equal(at(q, shown).scope, "repo/" + shown + ":2-7")
+assert.deepEqual(at(q, shown).tests, [3, 4, 5])
+assert.deepEqual(enters(at(q, shown)), { null: ["4"], '"stock"': [] })
+assert.equal(at(q, draft).scope, "repo/" + draft + ":2-6")
+assert.deepEqual(enters(at(q, draft)), { null: [], '"stock"': [] })
+assert.match(q.trail[0], /site\/view\.tsx:3　利用先の範囲 2-7 行。判定の行 3、4、5。null のとき 4 行へ入る。/)
+assert.match(q.trail[1], /(null・"stock"|"stock"・null) だけが入る分岐は機械では取り出せない。判定の行の先を読む。$/)
+assert.match(q.ask, /入ってこないことは、反例なしの理由にならない/)
+assert.doesNotMatch(q.ask, /届く/)
 
 // Either side may be the changed one. The other side is listed as a peer.
 q = one()
@@ -129,6 +142,33 @@ q = one({ [draft]: body('  return (["stock", "photo"] as const).includes(markKin
 assert.deepEqual(pairs(q), ['"photo"|"stock"'])
 q = one({ [draft]: body("  return markKind(src) ? 1 : null") })
 assert.deepEqual(pairs(q), ['"photo"|"stock"'])
+
+// Where a value goes is read from each plain way of branching.
+const routes = [
+  [['  return markKind(src) === "photo" ? 1 : 2'], ["3"]],
+  [['  return markKind(src) === "photo" && 1'], []],
+  [["  const kind = markKind(src)", '  if (kind !== "photo") {', "    return 2", "  } else {", "    return 1", "  }"], ["4-6"]],
+  [["  const kind = markKind(src)", '  if (!(kind === "photo")) return 2', "  return 1"], ["4"]],
+  [["  switch (markKind(src)) {", '    case "photo":', "      return 1", "    default:", "      return 2", "  }"], ["7"]],
+  [["  switch (markKind(src)) {", '    case "photo":', "      return 1", '    case "stock":', "    case null:", "      return 2", "  }"], ["8"]],
+]
+for (const [rows, lines] of routes) {
+  const t = at(one({ [draft]: body(...rows) }), draft)
+  assert.deepEqual(enters(t), { null: lines, '"stock"': lines }, rows.join("\n"))
+}
+// A value that returns early is not said to enter the tests after it.
+const early = body("  const kind = markKind(src)", "  if (kind === null) return 0", '  return kind === "photo" ? 1 : 2')
+q = one({ [shown]: early, [draft]: files[draft] }, [shown])
+assert.deepEqual(enters(at(q, shown)), { null: ["4"], '"stock"': ["5"] })
+// A return inside a callback leaves the callback only.
+const inner = body(
+  "  const run = () => {",
+  '    if (markKind(src) !== "photo") return',
+  "  }",
+  '  return markKind(src) === "photo" ? run : 2',
+)
+q = one({ [draft]: inner }, [draft])
+assert.deepEqual(enters(q.trace.find((t) => t.ref === "repo/" + draft + ":4")), { null: ["4", "6"], '"stock"': ["4", "6"] })
 
 // A value that is passed on may be divided elsewhere: it is not called merged.
 const passed = [
