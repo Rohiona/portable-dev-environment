@@ -73,6 +73,45 @@ export function d(m:Model) {return m.label || "empty"}
         last = cli.send("start", "--repo", cli.REPO, "--base", "HEAD~3", "--new").split()[0]
         self.assertEqual(cli.send("context", last, "questions"), "該当なし")
 
+    def test_callers_of_one_function(self):
+        kind = """export function kind(v?: string): "stock" | "photo" | null {
+  if (!v) return null
+  return v[0] === "/" ? "stock" : v[0] === "h" ? "photo" : null
+}
+"""
+        self.commit({"kind.ts": kind})
+        shown = """import { kind } from "./kind"
+export function shown(v?: string) {
+  const k = kind(v)
+  if (k === null) return 0
+  return k === "photo" ? 1 : 2
+}
+"""
+        draft = """import { kind } from "./kind"
+export function draft(v?: string) {
+  return kind(v) === "photo" ? 1 : 2
+}
+"""
+        self.commit({"shown.ts": shown, "draft.ts": draft})
+        key = cli.start_again()
+        plan = json.loads((cli.RUNS / key / "input/plan.json").read_text())
+        self.assertEqual(plan["warnings"], [])
+        self.assertEqual(plan["return_use"], dict(functions=1, wide=0, sites=2, questions=1, pairs=1))
+        found = [q for q in plan["questions"] if q.get("category") == "return-use"]
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]["focus"])
+        self.assertEqual(found[0]["pairs"], [["null", '"stock"']])
+        shown_text = cli.send("context", key, "questions")
+        for ref in ("repo/src/kind.ts:1", "repo/src/shown.ts:3", "repo/src/draft.ts:3"):
+            self.assertIn(ref, shown_text)
+        self.assertIn("分け方が異なる関数 1件", cli.send("status", key))
+        # A caller that only joins the others raises nothing.
+        self.commit({"draft.ts": draft.replace('kind(v) === "photo" ? 1 : 2', '!kind(v) ? 0 : kind(v) === "photo" ? 1 : 2')})
+        again = cli.send("start", "--repo", cli.REPO, "--base", "HEAD~2", "--new").split()[0]
+        plan = json.loads((cli.RUNS / again / "input/plan.json").read_text())
+        self.assertEqual(plan["return_use"]["questions"], 0)
+        self.assertFalse([q for q in plan["questions"] if q.get("category") == "return-use"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

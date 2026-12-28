@@ -142,8 +142,13 @@ def machine(root, files, project=""):
     tf = results.get("Terraform", {})
     fire = results.get("Firestore", {})
     guards = results.get("guards", {})
+    # Callers of one function compared with each other. Kept apart from the
+    # guard questions: it has no earlier agreement to measure against.
+    returns = guards.get("returns", {})
     focus = list(parts.get("observations", []))
+    focus.extend(dict(q, focus=True) for q in returns.get("questions", []))
     problems.extend(parts.get("warnings", []))
+    problems.extend(returns.get("warnings", []))
     try:
         focus.extend(store_docs.questions(repo, fire.get("stores", [])))
     except (OSError, ValueError):
@@ -162,6 +167,7 @@ def machine(root, files, project=""):
         dry=candidate_data,
         **({"terraform": tf["metrics"]} if tf else {}),
         **({"ts_guards": guards["metrics"]} if guards else {}),
+        **({"return_use": returns["metrics"]} if returns.get("metrics") else {}),
     )
 
 
@@ -322,6 +328,11 @@ def describe(run):
         s.append(
             f"TypeScript　比較できた判定 {guard['consensus']}か所、"
             f"異なる扱い {guard['sites']}か所（{guard['questions']}問）。"
+        )
+    if uses := plan.get("return_use"):
+        s.append(
+            f"戻り値　利用先どうしを比べた関数 {uses['functions']}件、"
+            f"分け方が異なる関数 {uses['questions']}件（値の組 {uses['pairs']}）。"
         )
     if tf := plan.get("terraform"):
         coverage = ""

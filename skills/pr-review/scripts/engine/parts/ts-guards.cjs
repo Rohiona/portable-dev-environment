@@ -409,7 +409,15 @@ function analyze(root, text) {
   if (![...changes.values()].some((s) => s.size)) return { questions: [], metrics }
   const program = createProgram(fileRoot, ["."], true)
   const groups = collect(program, fileRoot, changes, metrics)
-  return { questions: summarize(groups, metrics), metrics }
+  const result = { questions: summarize(groups, metrics), metrics }
+  // The comparison between callers of one function needs the same strict
+  // program. It is a separate question: its failure must not drop the guards.
+  try {
+    result.returns = require("./return-use.cjs").analyze(program, fileRoot, changes)
+  } catch {
+    result.returns = { questions: [], warnings: ["戻り値の扱いの比較に失敗。関数の利用先は差分で確認してください。"] }
+  }
+  return result
 }
 module.exports = { analyze, collect, parseChanges }
 if (require.main === module) {
