@@ -117,11 +117,16 @@ class ObservationTests(unittest.TestCase):
         self.assertIn("未回答の指摘はありません", cli.send("next", key))
         self.assertFalse(json.loads(cli.send("selected", key)))
         cli.send("answer", key, "問い1", "fix", "unseen", result=2)
-        candidate = cli.finding(refs=["repo/src/Screen.tsx:2"], title="両方の見出しが同時に出る")
+        candidate = cli.finding(refs=["repo/src/Screen.tsx:2"], title="両方の見出しの併記は意図どおりか",
+                                kind="抜け", decide="両方表示するか", now="両方の見出しがある。",
+                                undecided="重複を許容するか")
+        for field in ("weight", "happens", "recover", "purpose"):
+            candidate.pop(field)
         candidate.pop("key")
         cli.send("amend", key, "問い1", "--reason", "同時に表示される", stdin=candidate)
         cli.send("amend", key, "問い1", "--reason", "再送", stdin=candidate, result=2)
         self.assertIn("対象外の題 1件", cli.send("status", key))
+        cli.send("probe", key, "chat-1", stdin=dict(fact="見出しとPanelを併記", basis="repo/src/Screen.tsx:2"))
         self.assertIn("両方の見出し", cli.send("next", key))
         self.assertFalse(json.loads(cli.send("selected", key)))
         cli.send("answer", key, "V1", "ask", "意図を確認")

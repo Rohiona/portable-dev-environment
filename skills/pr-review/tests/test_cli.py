@@ -61,7 +61,7 @@ def fixture():
     (src / "古い 入口.ts").write_text("export const active = true\n")
     git("add", "--", "src")
     git("commit", "-q", "-m", "fixture A")
-    ts.write_text("export function count(x: number[]) {\n  return x.length + 1\n}\n")
+    ts.write_text("export function count(x: number[]) {\n  return x.length || x.length + 1\n}\n")
     (src / "古い 入口.ts").unlink()
     (src / "新しい 入口.ts").write_text(
         'import { count } from "./items"\nexport const empty = count([])\n'
@@ -92,6 +92,13 @@ def start_again():
         "--new",
     )
     return re.search(r"local-[a-z0-9-]+", s)[0]
+
+
+def confirm(key, item="chat-1", **extra):
+    spec = dict(entry="src/items.ts", symbol="count", basis="desc.md:1",
+                problem=dict(args=[[]], expected=0, failure=1),
+                control=dict(args=[[1, 2]], expected=2))
+    return send("probe", key, item, stdin={**spec, **extra})
 
 
 def finding(**change):
@@ -215,6 +222,7 @@ class Flow(unittest.TestCase):
         self.assertIn("Local fixture", send("history", key, "chat-1", "--repo", REPO))
         send("submit", key, stdin=payload, result=2)
         send("answer", key, "V1", "fix", "直す", result=2)
+        self.assertIn("再現済み", confirm(key))
         s = send("next", key)
         self.assertIn("今回の変更", s)
         self.assertIn("V1", s)
@@ -247,6 +255,7 @@ class Flow(unittest.TestCase):
             ),
         )
         send("finish", key)
+        confirm(key)
         card = send("next", key)
         self.assertEqual(send("resume", key), card)
         send("answer", key, "V1", "fix", "直してほしい")
@@ -270,6 +279,7 @@ class Flow(unittest.TestCase):
             stdin={"brief": "一覧の利用者に加え、管理画面にも影響する。"},
         )
         self.assertNotIn("以前の案", send("drafts", key))
+        confirm(key)
         self.assertIn("影響先を確認", send("next", key))
         send("answer", key, "V1", "fix", "古い表示", result=2)
         send("answer", key, "V2", "ask", "質問しよう")
@@ -278,6 +288,7 @@ class Flow(unittest.TestCase):
         send("amend", key, "T1", "--reason", "実害を確認", stdin=x)
         self.assertNotIn("具体的な弊害を確認できず", send("list", key))
         self.assertEqual(set(json.loads(send("selected", key))), {"chat-1"})
+        confirm(key, "chat-2")
         self.assertIn("chat-2", send("next", key))
         send("amend", key, "T1", "--reason", "再送", stdin=x, result=2)
 
@@ -313,6 +324,7 @@ class Flow(unittest.TestCase):
             ),
         )
         self.assertIn("未回答 1件", send("finish", key))
+        confirm(key, condition="APIが空配列を返す場合")
         card = send("next", key)
         self.assertEqual(send("resume", key), card)
         for field in (
@@ -346,6 +358,7 @@ class Flow(unittest.TestCase):
                 self.assertIn("decide", error)
         send("submit", key, stdin=dict(about=about(), checked=["P1"], findings=[gap]))
         self.assertIn("未回答 1件", send("finish", key))
+        send("probe", key, "chat-1", stdin=dict(fact="案内行を含むかは説明に記載がない", basis="desc.md:1"))
         card = send("next", key)
         for field in ("premise", "now", "undecided", "decide", "before_why", "risk"):
             self.assertIn(gap[field], card)
@@ -421,6 +434,7 @@ class Flow(unittest.TestCase):
         self.assertIn("P1", send("status", key))
         send("submit", key, stdin=dict(findings=[d], checked=["P1"], about=about()))
         self.assertIn("未回答 1件", send("finish", key))
+        send("probe", key, "chat-1", stdin=dict(fact="表示対象の説明がない", basis="desc.md:1"))
         self.assertIn("文書のみ", send("next", key))
 
     def test_02_answer_only_visible(self):

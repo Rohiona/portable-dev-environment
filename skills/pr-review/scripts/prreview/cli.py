@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from . import __version__, dialogue as ui, prepare, intake, bundle, focus
+from . import __version__, dialogue as ui, prepare, intake, bundle, focus, evidence
 from .core import (
     ROOT,
     RUNS,
@@ -85,7 +85,7 @@ def parser():
         "topic",
         nargs="?",
         default="overview",
-        help="overview / guide / P1 … / claims / units / questions",
+        help="overview / inventory / builds / ci / architecture / dry / guide / P1 … / claims / units / questions",
     )
     q.add_argument("--page", type=int, default=1)
     command("read", "変更前後の行を取り出す").add_argument(
@@ -101,6 +101,16 @@ def parser():
         "--finish", action="store_true", help="受理・不足の検査・完了・状態確認をまとめる"
     )
     command("finish", "不足を検査し、レビュー結果を固定")
+    q = command("evidence", "判断前の検証状況。指摘ID付きなら台本と観測履歴をJSON表示")
+    q.add_argument("item", nargs="?")
+    q = command("compare-dry", "重複候補の2つの処理に同じ入力を渡す。JSONを標準入力で指定")
+    q.add_argument("pair", help="context ID dry の D番号")
+    q = command("probe", "固定した方法で問題条件と対照を再実行。台本のJSONは標準入力")
+    q.add_argument("item")
+    q.add_argument("--replay", action="store_true", help="保存した台本を再使用")
+    q = command("reopen", "本人の指示で反証済みの指摘を再調査へ戻す")
+    q.add_argument("item")
+    q.add_argument("--reason", required=True)
     command("status", "抜けがないか確認")
     command("resume", "中断したところから表示を再開")
     q = command("amend", "新しい事実で1件だけ訂正、または対象外の題を復帰。標準入力のJSONを使用")
@@ -222,6 +232,9 @@ def dispatch(args):
         )
     if c == "context":
         return prepare.context(run, args.topic, args.page)
+    if c == "compare-dry":
+        from .dry import preview
+        return preview(run, args.pair, intake.read_json())
     if c == "read":
         return "\n\n".join(f"{r}\n{prepare.read_range(run, r)}" for r in args.refs)
     with lock(run / "review/.lock"):
@@ -240,6 +253,14 @@ def dispatch(args):
         if c == "finish":
             intake.finish(run)
             return ui.status(run)
+        if c == "evidence":
+            return evidence.report(run, validated_board(run), args.item)
+        if c == "probe":
+            spec = None if args.replay else intake.read_json()
+            return evidence.record(run, validated_board(run), args.item, spec, replay=args.replay)
+        if c == "reopen":
+            require(args.reason.strip(), "理由を指定してください。")
+            return evidence.record(run, validated_board(run), args.item, reopen=args.reason)
         if c == "amend":
             return intake.amend(run, args.item, args.reason, intake.read_json())
         if c == "resume":

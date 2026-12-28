@@ -8,7 +8,10 @@ import re
 import subprocess
 import tempfile
 
+from . import inventory
 from .core import Problem, atomic, digest, require, run_child
+from .inventory import inventory_overview as inventory_overview
+from .inventory import inventory_report as inventory_report
 
 MAX_FILE = 2 * 1024 * 1024
 MAX_TREE = 160 * 1024 * 1024
@@ -18,8 +21,12 @@ ALLOWED = set(
 PRIVATE = re.compile(
     r"(?i)(^|/)(?:\.git(?:/|$)|\.env|\.ssh(?:/|$)|\.aws(?:/|$)|\.kube(?:/|$)|\.codex(?:/|$)|\.claude(?:/|$)|\.netrc$|\.npmrc$|\.pypirc$|\.git-credentials$|[^/]*\.env(?:\.|$)|[^/]*\.(?:key|pem|pfx|p12)$|credentials[^/]*\.json$|service-account[^/]*\.json$|application_default_credentials\.json$|(?:auth|tokens?|secrets?|private-key|service_account[^/]*)\.(?:json|ya?ml|toml)$)"
 )
+GENERATED = re.compile(r"(?i)(^|/)(node_modules|vendor|\.next|dist|build|coverage|__pycache__)(/|$)")
 EXCLUDE = re.compile(
-    r"(?i)(^|/)(node_modules|vendor|\.next|dist|build|coverage|__pycache__)(/|$)|(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock)$"
+    GENERATED.pattern + r"|(^|/)(" + "|".join(map(re.escape, sorted(inventory.LOCKS))) + r")$"
+)
+PRIVATE_VARIANT = re.compile(
+    r"(?:^|[._-])(?:env|keys?|pem|pfx|p12|secrets?|credentials?|tokens?|auth|passwords?|private)(?:[._-]|$)"
 )
 SENSITIVE = re.compile(
     rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{30,}|(?:sk-proj-|sk-ant-api)[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}"
@@ -27,22 +34,38 @@ SENSITIVE = re.compile(
 HASH = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
 
 
-def allowed(path):
+def _path_reason(path):
     parts = path.split("/")
-    return bool(
-        path
-        and path.isprintable()
-        and path == path.strip()
-        and not any(part in (".", "..", "") for part in parts)
-        and "\\" not in path
-        and ":" not in path
-        and not PRIVATE.search(path)
-        and not EXCLUDE.search(path)
-        and (
-            PurePosixPath(path).suffix[1:].lower() in ALLOWED
-            or path in ("firebase/firestore.rules", "firebase/storage.rules", ".tflint.hcl")
-        )
-    )
+    if (
+        not path.isprintable()
+        or path != path.strip()
+        or any(part in (".", "..", "") for part in parts)
+        or "\\" in path
+        or ":" in path
+    ):
+        return "unsafe"
+    if any(PRIVATE.search(part) for part in parts) or SENSITIVE.search(path.encode()):
+        return "protected"
+    if GENERATED.search(path):
+        return "generated"
+    name = parts[-1].lower()
+    if name in inventory.LOCKS:
+        return "lock"
+    if name == ".terraform-version":
+        return None
+    if inventory.BUILD.fullmatch(name):
+        return "protected" if PRIVATE_VARIANT.search(name) else None
+    if PurePosixPath(path).suffix[1:].lower() in ALLOWED or path in (
+        "firebase/firestore.rules",
+        "firebase/storage.rules",
+        ".tflint.hcl",
+    ):
+        return None
+    return "unsupported"
+
+
+def allowed(path):
+    return _path_reason(path) is None
 
 
 def check_project(folder):
@@ -260,10 +283,39 @@ def entries(folder, oid):
     return out
 
 
-def copy_blobs(folder, items, dst):
-    good = {}
-    total = 0
-    dst.mkdir(parents=True)
+def _read_blob(g, sha, size):
+    g.stdin.write(sha + b"\n")
+    g.stdin.flush()
+    require(
+        g.stdout.readline().strip().split() == [sha, b"blob", str(size).encode()],
+        "必要なファイルを Git オブジェクトから読み出せません。",
+    )
+    data = g.stdout.read(size)
+    require(
+        len(data) == size and g.stdout.read(1) == b"\n",
+        "ファイルの取得が途中で終わりました。",
+    )
+    return data
+
+
+def _content_reason(data):
+    if SENSITIVE.search(data):
+        return "sensitive"
+    if b"\0" in data:
+        return "binary"
+    try:
+        data.decode("utf8")
+    except UnicodeDecodeError:
+        return "encoding"
+    return None
+
+
+def copy_blobs(folder, trees, names, out):
+    copied = {side: {} for side in trees}
+    skipped = {side: {} for side in trees}
+    totals = {side: 0 for side in trees}
+    for side in trees:
+        (out / side).mkdir(parents=True)
     with subprocess.Popen(
         git_cmd(folder, "cat-file", "--batch"),
         env=git_env(),
@@ -272,53 +324,81 @@ def copy_blobs(folder, items, dst):
         stderr=subprocess.DEVNULL,
     ) as g:
         try:
-            for f, (sha, mode, n) in items.items():
-                if not allowed(f) or mode not in (b"100644", b"100755") or n > MAX_FILE:
-                    continue
-                total += n
-                require(total <= MAX_TREE, "資料の合計が上限を超えました。範囲を絞ってください。")
-                g.stdin.write(sha + b"\n")
-                g.stdin.flush()
-                require(
-                    g.stdout.readline().strip().split() == [sha, b"blob", str(n).encode()],
-                    "必要なファイルを Git オブジェクトから読み出せません。",
-                )
-                data = g.stdout.read(n)
-                require(
-                    len(data) == n and g.stdout.read(1) == b"\n",
-                    "ファイルの取得が途中で終わりました。",
-                )
-                if b"\0" in data or SENSITIVE.search(data):
-                    continue
-                try:
-                    data.decode("utf8")
-                except UnicodeDecodeError:
-                    continue
-                target = dst / f
-                target.parent.mkdir(parents=True, exist_ok=True)
-                require(not target.exists(), "同じファイル名が複数あります。")
-                target.write_bytes(data)
-                good[f] = sha.decode()
+            for path in names:
+                path_reason = _path_reason(path)
+                pending = {}
+                for side, items in trees.items():
+                    if path not in items:
+                        continue
+                    sha, mode, size = items[path]
+                    reason = path_reason
+                    if mode not in (b"100644", b"100755"):
+                        reason = "mode"
+                    elif not reason and size > MAX_FILE:
+                        reason = "large"
+                    if reason:
+                        skipped[side][path] = reason
+                        continue
+                    totals[side] += size
+                    require(
+                        totals[side] <= MAX_TREE,
+                        "資料の合計が上限を超えました。範囲を絞ってください。",
+                    )
+                    data = _read_blob(g, sha, size)
+                    if reason := _content_reason(data):
+                        skipped[side][path] = reason
+                    elif path.split("/")[-1].lower() == ".terraform-version" and not re.fullmatch(
+                        rb"\s*v?[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\s*", data
+                    ):
+                        skipped[side][path] = "version"
+                    else:
+                        pending[side] = (sha, data)
+                # Even the path stays private if either payload looks sensitive.
+                sensitive = any(skip.get(path) == "sensitive" for skip in skipped.values())
+                for side, (sha, data) in pending.items():
+                    if sensitive:
+                        skipped[side][path] = "peer"
+                        continue
+                    target = out / side / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    require(not target.exists(), "同じファイル名が複数あります。")
+                    target.write_bytes(data)
+                    copied[side][path] = sha.decode()
         finally:
             g.stdin.close()
             g.stdout.close()
             g.wait(timeout=5)
     require(g.returncode == 0, "Gitの読み取り中にエラーがありました。")
-    return good
+    return copied, skipped
 
 
-def snapshot(folder, info, out):
+def snapshot(folder, info, out, *, tracked=None):
     """Compare whole commits, leaving untracked and dirty changes untouched."""
     a, b = entries(folder, info["base"]), entries(folder, info["head"])
-    changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    if tracked is not None:
+        # Only the collector can tell a missing path from a filtered blob.
+        # Never serialize this unfiltered set.
+        tracked.update(before=set(a), repo=set(b))
+    names = sorted(a.keys() | b.keys())
+    changed = [k for k in names if a.get(k) != b.get(k)]
     require(changed, "指定範囲に変更がありません。")
-    before = copy_blobs(folder, a, out / "before")
-    after = copy_blobs(folder, b, out / "repo")
-    files = [f for f in changed if (f not in a or f in before) and (f not in b or f in after)]
-    require(files, "対象の変更に、レビュー可能なテキストファイルがありません。")
+    copied, skipped = copy_blobs(folder, {"before": a, "repo": b}, names, out)
+    files = [
+        f
+        for f in changed
+        if (f not in a or f in copied["before"]) and (f not in b or f in copied["repo"])
+    ]
+    if not files:
+        counts = {}
+        for path in changed:
+            reason = skipped["repo"].get(path) or skipped["before"].get(path)
+            counts[reason] = counts.get(reason, 0) + 1
+        reasons = "、".join(f"{inventory.REASONS[k]} {n}件" for k, n in sorted(counts.items()))
+        raise Problem(f"対象の変更に、レビュー可能なテキストファイルがありません。{reasons}。")
     ancestors = {str(parent) for f in changed for parent in PurePosixPath(f).parents}
     # Git accepts a file path as a directory pathspec on the other side. Exclude such
     # ambiguous transitions so an excluded child cannot accidentally enter a patch.
+    ambiguous = len(ancestors.intersection(files))
     files = [f for f in files if f not in ancestors]
     require(files, "ファイルとディレクトリの入れ替えのみで、単独に扱える差分がありません。")
     # Produce patches only for paths that passed the same checks on both revisions.
@@ -352,6 +432,18 @@ def snapshot(folder, info, out):
             "description_sha256": digest(info["description"].encode()),
             "patch_sha256": digest(patch),
         }
+    )
+    atomic(out / "tree-id.json", copied)
+    changes = set(changed)
+    atomic(
+        out / "inventory.json",
+        dict(
+            before=inventory.version(info["base"], a, skipped["before"], changes),
+            repo=inventory.version(info["head"], b, skipped["repo"], changes),
+            changes=dict(
+                total=len(changed), included=len(files), excluded=meta["excluded"], ambiguous=ambiguous
+            ),
+        ),
     )
     atomic(out / "meta.json", meta)
     return meta

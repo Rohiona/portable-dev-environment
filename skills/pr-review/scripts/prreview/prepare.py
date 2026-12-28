@@ -23,8 +23,8 @@ from .core import (
     run_child,
     stamp,
 )
-from .snapshot import resolve_source, snapshot, allowed
-from . import projects, store_docs, related
+from .snapshot import resolve_source, snapshot, allowed, inventory_overview, inventory_report, project_folder
+from . import projects, store_docs, related, builds, ci, structure, dry, __version__
 
 PART = re.compile(r"(?m)^diff --git ")
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -133,6 +133,11 @@ def machine(root, files, project=""):
             except (Problem, OSError, ValueError):
                 problems.append(f"補助処理 {k} が失敗。該当する範囲は差分で確認してください。")
     parts = results.get("parts", {})
+    candidate_data = parts.get("dry")
+    if candidate_data is None:
+        skipped = any(f[0].endswith(TS) for f in files)
+        candidate_data = dict(status="unavailable" if skipped else "not-applicable", issues=[],
+                              warnings=["重複の検査が未完了です。"] if skipped else [])
     notes = list(dict.fromkeys(x for g in parts.get("groups", []) for x in g.get("note", [])))
     tf = results.get("Terraform", {})
     fire = results.get("Firestore", {})
@@ -154,16 +159,25 @@ def machine(root, files, project=""):
         + guards.get("questions", [])
         + focus,
         warnings=problems + tf.get("warnings", []),
+        dry=candidate_data,
         **({"terraform": tf["metrics"]} if tf else {}),
         **({"ts_guards": guards["metrics"]} if guards else {}),
     )
 
 
-def packets(root, meta):
+def packets(root, meta, *, tracked=None, project_root=None):
     patch = (root / "diff.patch").read_text(encoding="utf8")
     files = numbered(patch, meta["changed"])
     atomic(root / "diff.txt", "\n".join(t[3] for t in files) + "\n")
-    result = machine(root, files, meta.get("project", ""))
+    with ThreadPoolExecutor(1) as pool:
+        other = pool.submit(structure.analyze, root, meta, project_root, tracked)
+        result = machine(root, files, meta.get("project", ""))
+        structural = other.result()
+    duplicates = dry.save(root, result.pop("dry", {}))
+    result["questions"].extend(builds.questions(builds.analyze(root, meta, tracked=tracked)))
+    result["questions"].extend(ci.questions(ci.analyze(root, meta)))
+    result["questions"].extend(structure.questions(structural))
+    result["questions"].extend(dry.questions(duplicates))
     guide = projects.guide(meta.get("project", ""), root / "repo", meta["changed"])
     if guide:
         result["guide"] = guide
@@ -216,6 +230,16 @@ def materialize(root, info, plan):
         npackets=len(plan["packets"]),
         nchecks=len(plan["questions"]),
     )
+    inputs = root / "input"
+    if (inputs / "tree-id.json").is_file():
+        info.update(
+            tool_version=__version__,
+            verification=1,
+            artifacts={name: digest((inputs / name).read_bytes()) for name in (
+                "tree-id.json", "inventory.json", "builds.json", "ci.json", "plan.json",
+                "architecture.json", "dry.json",
+            )},
+        )
     atomic(root / "source.json", info)
 
 
@@ -250,8 +274,10 @@ def start(args):
             path = Path(tmp) / name
             inp = path / "input"
             inp.mkdir(parents=True)
-            meta = snapshot(repo, info, inp)
-            plan = packets(inp, meta)
+            tracked = {}
+            meta = snapshot(repo, info, inp, tracked=tracked)
+            project_root = project_folder(args.repo) if args.fetch else repo
+            plan = packets(inp, meta, tracked=tracked, project_root=project_root)
             materialize(path, {**meta, "identity": identity}, plan)
             with lock(RUNS / ".sessions"):
                 if not args.new and (old := previous()):
@@ -305,10 +331,21 @@ def describe(run):
             f"Terraform　{coverage}判定の問い {tf['conditions']}件（{tf['sites']}か所）、"
             f"入力元の違い {tf['origins']}件、関連するリソースの違い {tf['companions']}件。"
         )
-    if info["excluded"]:
-        s.append(
-            f"対象外の変更が {info['excluded']} 件あります。対応形式・機密情報・サイズなどにより内容を保管していません。"
-        )
+    if info["excluded"] and not info.get("verification"):
+        s.append(f"差分に含めていない変更が {info['excluded']} 件あります。")
+    root = run / "input"
+    if info.get("verification"):
+        s.append(inventory_overview(root) + f" 詳細は context {run.name} inventory。")
+        s.append(builds.overview(root).replace("context ID builds", f"context {run.name} builds"))
+        if summary := ci.overview(root, run.name):
+            s.append(summary)
+        if (root / "architecture.json").is_file():
+            s.append(structure.summary(load(root / "architecture.json")))
+            s.append(dry.summary(load(root / "dry.json")))
+        else:
+            s.append("旧形式のため構造・重複の新しい検査は未実施です。")
+    else:
+        s.append("旧形式の記録。収集範囲と実行検証は未記録です。新規解析は start --new で行います。")
     return "\n".join(s + info["warnings"])
 
 
@@ -347,6 +384,16 @@ def context_text(run, topic, plan=None):
         s.extend(f"{x['id']}  " + ", ".join(x["files"]) for x in plan["packets"])
     elif topic == "guide":
         s = [projects.guide_text(plan.get("guide"), root / "repo")]
+    elif topic == "inventory":
+        s = [inventory_report(root)]
+    elif topic == "builds":
+        s = [builds.report(root)]
+    elif topic == "ci":
+        s = [ci.report(root)]
+    elif topic == "architecture":
+        s = [structure.report(root)]
+    elif topic == "dry":
+        s = [dry.report(root)]
     elif topic == "questions":
         s = [question_text(i, q) for i, q in enumerate(plan["questions"], 1)]
     elif topic == "claims":
@@ -360,7 +407,7 @@ def context_text(run, topic, plan=None):
             (root / "packets" / (topic + ".txt")).read_text(),
         ]
     else:
-        raise Problem("overview, guide, questions, claims, units または P1 等を指定してください。")
+        raise Problem("overview, inventory, builds, ci, architecture, dry, guide, questions, claims, units または P1 等を指定してください。")
     return "\n".join(s) or "該当なし"
 
 
