@@ -7,12 +7,14 @@
 // agreement exists.
 "use strict"
 const path = require("node:path")
+const { createSlicer, forwarded, divergentResults } = require("./slicing.cjs")
 const ts = require("typescript")
 const K = ts.SyntaxKind,
   F = ts.TypeFlags
 const skip = (f) =>
-  /(^|\/)(__tests__|__mocks__|__fixtures__|tests?|test-support|fixtures?|testing|e2e|mocks?|stories)\//i.test(f) ||
-  /\.(?:test|spec|fake|stories|d)\.[cm]?tsx?$/i.test(f)
+  /(^|\/)(__tests__|__mocks__|__fixtures__|tests?|test-support|fixtures?|testing|e2e|mocks?|stories)\//i.test(
+    f,
+  ) || /\.(?:test|spec|fake|stories|d)\.[cm]?tsx?$/i.test(f)
 // A long list of codes is handled a few at a time by every caller. Comparing
 // those callers says nothing, so leave such functions to the reviewer.
 const MAX_VALUES = 8
@@ -87,7 +89,13 @@ function top(n) {
 }
 
 function label(decl) {
-  const name = decl.name || (ts.isVariableDeclaration(decl.parent) || ts.isPropertyAssignment(decl.parent) || ts.isPropertyDeclaration(decl.parent) ? decl.parent.name : undefined)
+  const name =
+    decl.name ||
+    (ts.isVariableDeclaration(decl.parent) ||
+    ts.isPropertyAssignment(decl.parent) ||
+    ts.isPropertyDeclaration(decl.parent)
+      ? decl.parent.name
+      : undefined)
   return name && ts.isIdentifier(name) ? name.text : undefined
 }
 
@@ -133,8 +141,8 @@ function reader(checker) {
     const put = (keys, node, whole) => {
       if (node && keys.length) site.branches.push(entry(keys, node, node, whole))
     }
-    if (ts.isIfStatement(p) && p.expression === c) put(yes, p.thenStatement, p), put(no, p.elseStatement, p)
-    else if (ts.isConditionalExpression(p) && p.condition === c) put(yes, p.whenTrue), put(no, p.whenFalse)
+    if (ts.isIfStatement(p) && p.expression === c) (put(yes, p.thenStatement, p), put(no, p.elseStatement, p))
+    else if (ts.isConditionalExpression(p) && p.condition === c) (put(yes, p.whenTrue), put(no, p.whenFalse))
     else if (ts.isBinaryExpression(p) && p.left === c) {
       const op = p.operatorToken.kind
       if (op === K.AmpersandAmpersandToken) put(yes, p.right)
@@ -168,14 +176,15 @@ function reader(checker) {
       }
       if (p.left !== e) return pass()
       if (op === K.AmpersandAmpersandToken) return test(FALSY, e, false)
-      if (op === K.BarBarToken) return test(FALSY, e, false), pass()
-      if (op === K.QuestionQuestionToken) return test(ABSENT, e, false), pass()
+      if (op === K.BarBarToken) return (test(FALSY, e, false), pass())
+      if (op === K.QuestionQuestionToken) return (test(ABSENT, e, false), pass())
       return pass()
     }
     if (ts.isPrefixUnaryExpression(p) && p.operator === K.ExclamationToken) return test(FALSY, e, false)
     if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p)) && p.expression === e)
       return test(FALSY, e, false)
-    if ((ts.isConditionalExpression(p) || ts.isForStatement(p)) && p.condition === e) return test(FALSY, e, false)
+    if ((ts.isConditionalExpression(p) || ts.isForStatement(p)) && p.condition === e)
+      return test(FALSY, e, false)
     if (ts.isSwitchStatement(p) && p.expression === e) return cases(site, p)
     if (ts.isCallExpression(p) && p.arguments.length === 1 && p.arguments[0] === e) {
       const f = p.expression
@@ -264,18 +273,27 @@ function route(t) {
       ? values.join("・") + " のとき " + lines + " 行へ入る"
       : values.join("・") + " だけが入る分岐は機械では取り出せない。判定の行の先を読む",
   )
-  return t.ref + "　利用先の範囲 " + t.scope.split(":").pop() + " 行。判定の行 " + t.tests.join("、") + "。" + parts.join("。") + "。"
+  return (
+    t.ref +
+    "　利用先の範囲 " +
+    t.scope.split(":").pop() +
+    " 行。判定の行 " +
+    t.tests.join("、") +
+    "。" +
+    parts.join("。") +
+    "。"
+  )
 }
 
 const ASK =
-  "扱いが分かれる値の組について、利用先ごとに、その値が返ったあと最後に何が起きるかを行で追う。" +
+  "値の追跡は静的な候補。入力元、条件付きの経路と未解決の箇所を確認する。扱いが分かれる値について、利用先ごとに、その値が返ったあと最後に何が起きるかを行で追う。" +
   "画面に何が出るか、何が実行されるか、何が保存されるかを、利用先ごとに書く。" +
   "結果が利用先で違い、利用先の目的の違いで説明できなければ、反例ありにして指摘を出す。" +
   "結果が同じか、目的の違いで説明できるときだけ反例なしにし、outcomes に利用先ごとの結果と根拠の行を書く。" +
   "その値が返る入力が今の作りで入ってこないことは、反例なしの理由にならない。" +
   "入ってくるかどうかは occurs に「ある」「ない」「不明」で別に書く。追い切れない利用先があれば未確認にする。"
 
-function analyze(program, root, changes) {
+function analyze(program, root, changes, beforeRoot) {
   const metrics = { functions: 0, wide: 0, sites: 0, questions: 0, pairs: 0 }
   const checker = program.getTypeChecker()
   const rel = (sf) => path.relative(root, sf.fileName)
@@ -289,9 +307,64 @@ function analyze(program, root, changes) {
     }
   }
 
-  // Start from calls inside the top-level statements this change touches.
+  // Index by declaration, never by a substring in the consuming file.
+  // Collapse only wrappers whose entire body is one unconditional return.
+  function canonical(decl) {
+    const seen = new Set()
+    while (decl && seen.size < 6 && !seen.has(decl)) {
+      seen.add(decl)
+      if (decl.modifiers?.some((m) => m.kind === K.AsyncKeyword) || decl.asteriskToken) break
+      const body = decl.body
+      if (!body) break
+      const result = ts.isBlock(body)
+        ? body.statements.length === 1 &&
+          ts.isReturnStatement(body.statements[0]) &&
+          body.statements[0].expression
+        : body
+      if (!result || !ts.isCallExpression(result)) break
+      const inner = signature(result)?.declaration
+      if (
+        !inner ||
+        seen.has(inner) ||
+        !ts.isFunctionLike(inner) ||
+        !local.has(inner.getSourceFile()) ||
+        !label(inner)
+      )
+        break
+      decl = inner
+    }
+    return decl
+  }
   const targets = new Map(),
     rejected = new Set()
+  function add(declaration, type, property, changedDefinition = false) {
+    if (!declaration || !ts.isFunctionLike(declaration) || !local.has(declaration.getSourceFile())) return
+    const decl = canonical(declaration)
+    const name = label(decl)
+    if (!name) return
+    const keys = domain(type)
+    if (!keys) return
+    if (keys.length > MAX_VALUES) {
+      if (!rejected.has(decl)) metrics.wide++
+      rejected.add(decl)
+      return
+    }
+    if (!targets.has(decl)) targets.set(decl, new Map())
+    const set = targets.get(decl)
+    if (!set.has(property))
+      set.set(property, {
+        name: name + (property ? "." + property : ""),
+        keys,
+        property,
+        declarations: new Set(),
+        ref: "repo/" + rel(decl.getSourceFile()) + ":" + line(decl),
+      })
+    const target = set.get(property)
+    target.declarations.add(decl)
+    target.declarations.add(declaration)
+    if (changedDefinition) target.changedDefinition = true
+  }
+
   for (const sf of sources) {
     const edit = changes.get(rel(sf))
     if (!edit?.size) continue
@@ -300,42 +373,66 @@ function analyze(program, root, changes) {
         to = lastLine(statement)
       if (![...edit].some((n) => n >= from && n <= to)) continue
       walk(statement, (n) => {
+        if (ts.isFunctionLike(n) && n.body && label(n)) {
+          const sig = checker.getSignatureFromDeclaration(n)
+          if (sig) add(n, checker.getReturnTypeOfSignature(sig), "", true)
+        }
         if (!ts.isCallExpression(n)) return
-        const sig = signature(n),
-          decl = sig?.declaration
-        if (!decl || targets.has(decl) || rejected.has(decl)) return
-        rejected.add(decl)
-        if (!ts.isFunctionLike(decl) || !local.has(decl.getSourceFile())) return
-        const name = label(decl)
-        if (!name) return
-        const type = checker.getReturnTypeOfSignature(sig)
-        const keys = domain(type)
-        if (!keys) return
-        if (keys.length > MAX_VALUES) return void metrics.wide++
-        rejected.delete(decl)
-        targets.set(decl, { name, keys, ref: "repo/" + rel(decl.getSourceFile()) + ":" + line(decl) })
+        const sig = signature(n)
+        if (!sig?.declaration) return
+        add(sig.declaration, checker.getReturnTypeOfSignature(sig), "")
+        const prop = n.parent
+        if (ts.isPropertyAccessExpression(prop) && !ts.isOptionalChain(prop))
+          add(sig.declaration, checker.getTypeAtLocation(prop), prop.name.text)
       })
     }
   }
-  metrics.functions = targets.size
+  const counted = new Set()
   if (!targets.size) return { questions: [], metrics, compared: [] }
 
+  const slicer = createSlicer(program, root, beforeRoot)
   const follow = reader(checker)
   const questions = [],
     compared = []
-  for (const [decl, target] of targets) {
-    const sites = new Map()
-    for (const sf of sources) {
-      if (!sf.text.includes(target.name)) continue
-      const file = rel(sf),
-        edit = changes.get(file)
-      walk(sf, (n) => {
-        if (!ts.isCallExpression(n) || signature(n)?.declaration !== decl) return
-        // Calls with the same arguments in one top-level statement read the
-        // same value: their tests together are one treatment.
-        const key = file + "\n" + top(n).pos + "\n" + n.arguments.map((a) => a.getText()).join(",")
-        if (!sites.has(key)) {
-          const whole = top(n)
+  for (const projections of targets.values())
+    for (const target of projections.values()) {
+      const sites = new Map(),
+        calls = new Set()
+      for (const decl of target.declarations) {
+        for (const n of slicer.callsFor(decl)) {
+          // A wrapper's own call is a relay, not another independent consumer.
+          const fn = owner(n)
+          if (target.declarations.has(fn) && fn !== decl && canonical(fn) === decl) continue
+          calls.add(n)
+        }
+        if (
+          ts.isMethodDeclaration(decl) ||
+          ts.isPropertyAssignment(decl.parent) ||
+          ts.isPropertyDeclaration(decl.parent)
+        ) {
+          for (const sf of sources)
+            walk(sf, (n) => {
+              if (ts.isCallExpression(n) && signature(n)?.declaration === decl) calls.add(n)
+            })
+        }
+      }
+      for (const n of calls) {
+        let start = n
+        if (target.property) {
+          const prop = n.parent
+          if (
+            !ts.isPropertyAccessExpression(prop) ||
+            ts.isOptionalChain(prop) ||
+            prop.name.text !== target.property
+          )
+            continue
+          start = prop
+        }
+        const file = rel(n.getSourceFile()),
+          edit = changes.get(file)
+        const whole = top(n)
+        const key = JSON.stringify([file, whole.pos, n.arguments.map((a) => a.getText())])
+        if (!sites.has(key))
           sites.set(key, {
             file,
             edit,
@@ -347,99 +444,136 @@ function analyze(program, root, changes) {
             lines: new Set(),
             tests: 0,
             open: false,
+            calls: [],
+            seeds: [],
           })
-        }
         const site = sites.get(key)
-        for (let i = line(n); i <= lastLine(n); i++) site.lines.add(i)
-        follow(site, n)
+        site.calls.push(n)
+        site.seeds.push(start)
+        for (let i = line(n); i <= lastLine(start); i++) site.lines.add(i)
+        follow(site, start)
+      }
+      if (!sites.size) continue
+      counted.add(projections)
+      const ordered = [...sites.values()]
+      for (const s of ordered) s.changed = !!s.edit && [...s.lines].some((n) => s.edit.has(n))
+      // Prioritize the actual edits when a function has many consumers.
+      ordered.sort((a, b) => Number(b.changed) - Number(a.changed) || a.ref.localeCompare(b.ref, "en"))
+      if (target.changedDefinition || ordered.some((t) => t.changed)) {
+        for (const s of ordered) {
+          s.slice = slicer.collect(target, s)
+          if (!s.tests) forwarded(s)
+        }
+      }
+      const tested = ordered.filter((s) => s.tests)
+      metrics.sites += tested.length
+      // Kept beside the questions so that "no question" can be traced to what was compared.
+      compared.push({
+        name: target.name,
+        declaration: target.ref,
+        values: target.keys,
+        sites: tested.map((s) => ({
+          ref: s.ref,
+          groups: describe(s.blocks),
+          open: s.open,
+          changed: s.changed,
+        })),
+      })
+      const block = (s, k) => s.blocks.findIndex((b) => b.includes(k))
+      const pairs = [],
+        involved = new Set()
+      for (let i = 0; i < target.keys.length; i++)
+        for (let j = i + 1; j < target.keys.length; j++) {
+          const a = target.keys[i],
+            b = target.keys[j]
+          const apart = tested.filter((s) => block(s, a) !== block(s, b))
+          const together = tested.filter((s) => !s.open && block(s, a) === block(s, b))
+          if (!apart.length || !together.length) continue
+          if (![...apart, ...together].some((s) => s.changed)) continue
+          pairs.push([a, b])
+          for (const s of [...apart, ...together]) involved.add(s)
+        }
+      const delta = divergentResults(tested, target.keys)
+      for (const s of delta.affected) involved.add(s)
+      if (!involved.size) continue
+      metrics.pairs += pairs.length
+      const groups = new Map()
+      for (const s of involved) {
+        const text = describe(s.blocks) + (s.open ? "（残りは別の処理へ渡す）" : "")
+        if (!groups.has(text)) groups.set(text, [])
+        groups.get(text).push(s)
+      }
+      const refs = (list) =>
+        list
+          .slice(0, 4)
+          .map((s) => s.ref)
+          .join("、") + (list.length > 4 ? " ほか" + (list.length - 4) + "か所" : "")
+      const treatments = [...groups]
+        .sort(
+          (a, b) =>
+            b[0].split("／").length - a[0].split("／").length || a[1][0].ref.localeCompare(b[1][0].ref, "en"),
+        )
+        .map(([text, list]) => refs(list) + " は " + text + " に分ける")
+      const fresh = [...involved].filter((s) => s.changed),
+        old = [...involved].filter((s) => !s.changed)
+      const shown = pairs
+        .slice(0, 3)
+        .map(([a, b]) => a + " と " + b)
+        .join("、")
+      // For each place, where each value of a differing pair goes after the test.
+      const paired = target.keys.filter(
+        (k) => delta.differences.has(k) || pairs.some((pair) => pair.includes(k)),
+      )
+      const trace = [...involved]
+        .sort((a, b) => a.ref.localeCompare(b.ref, "en"))
+        .map((s) => ({
+          ref: s.ref,
+          sliceId: s.slice?.id,
+          scope: "repo/" + s.file + ":" + s.scope[0] + "-" + s.scope[1],
+          tests: [...s.lines].sort((a, b) => a - b),
+          enters: paired.map((value) => ({ value, lines: entered(s, value) })),
+        }))
+      questions.push({
+        kind: "戻り値の扱い",
+        category: "return-use",
+        declaration: target.ref,
+        values: target.keys,
+        pairs,
+        differences: [...delta.differences],
+        sites: fresh.map((s) => ({ ref: s.ref })),
+        peers: [...old.map((s) => s.ref), target.ref],
+        trace,
+        trail: trace.map(route),
+        title:
+          "戻り値　" +
+          target.name +
+          (pairs.length ? " の値の分け方が利用先で異なる" : " の分岐後の結果が異なる"),
+        fact:
+          "宣言 " +
+          target.ref +
+          "。返す値は " +
+          target.keys.join("・") +
+          "。" +
+          treatments.join("。") +
+          (pairs.length
+            ? "。扱いが分かれる値の組は " +
+              shown +
+              (pairs.length > 3 ? " ほか" + (pairs.length - 3) + "組" : "")
+            : "") +
+          (delta.differences.size
+            ? "。静的に追った戻り先の結果が異なる値は " + [...delta.differences].join("・")
+            : "") +
+          "。" +
+          (old.length
+            ? "今回の変更にかかる利用先は " + refs(fresh) + "。"
+            : "ここに挙げた利用先は、どれも今回の変更にかかる。"),
+        ask: ASK,
       })
     }
-    // A place that only passes the value on does not divide it here.
-    const tested = [...sites.values()].filter((s) => s.tests)
-    for (const s of tested) s.changed = !!s.edit && [...s.lines].some((n) => s.edit.has(n))
-    metrics.sites += tested.length
-    // Kept beside the questions so that "no question" can be traced to what was compared.
-    compared.push({
-      name: target.name,
-      declaration: target.ref,
-      values: target.keys,
-      sites: tested.map((s) => ({ ref: s.ref, groups: describe(s.blocks), open: s.open, changed: s.changed })),
-    })
-    const block = (s, k) => s.blocks.findIndex((b) => b.includes(k))
-    const pairs = [],
-      involved = new Set()
-    for (let i = 0; i < target.keys.length; i++)
-      for (let j = i + 1; j < target.keys.length; j++) {
-        const a = target.keys[i],
-          b = target.keys[j]
-        const apart = tested.filter((s) => block(s, a) !== block(s, b))
-        const together = tested.filter((s) => !s.open && block(s, a) === block(s, b))
-        if (!apart.length || !together.length) continue
-        if (![...apart, ...together].some((s) => s.changed)) continue
-        pairs.push([a, b])
-        for (const s of [...apart, ...together]) involved.add(s)
-      }
-    if (!pairs.length) continue
-    metrics.pairs += pairs.length
-    const groups = new Map()
-    for (const s of involved) {
-      const text = describe(s.blocks) + (s.open ? "（残りは別の処理へ渡す）" : "")
-      if (!groups.has(text)) groups.set(text, [])
-      groups.get(text).push(s)
-    }
-    const refs = (list) =>
-      list
-        .slice(0, 4)
-        .map((s) => s.ref)
-        .join("、") + (list.length > 4 ? " ほか" + (list.length - 4) + "か所" : "")
-    const treatments = [...groups]
-      .sort((a, b) => b[0].split("／").length - a[0].split("／").length || a[1][0].ref.localeCompare(b[1][0].ref, "en"))
-      .map(([text, list]) => refs(list) + " は " + text + " に分ける")
-    const fresh = [...involved].filter((s) => s.changed),
-      old = [...involved].filter((s) => !s.changed)
-    const shown = pairs
-      .slice(0, 3)
-      .map(([a, b]) => a + " と " + b)
-      .join("、")
-    // For each place, where each value of a differing pair goes after the test.
-    const paired = target.keys.filter((k) => pairs.some((pair) => pair.includes(k)))
-    const trace = [...involved]
-      .sort((a, b) => a.ref.localeCompare(b.ref, "en"))
-      .map((s) => ({
-        ref: s.ref,
-        scope: "repo/" + s.file + ":" + s.scope[0] + "-" + s.scope[1],
-        tests: [...s.lines].sort((a, b) => a - b),
-        enters: paired.map((value) => ({ value, lines: entered(s, value) })),
-      }))
-    questions.push({
-      kind: "戻り値の扱い",
-      category: "return-use",
-      declaration: target.ref,
-      values: target.keys,
-      pairs,
-      sites: fresh.map((s) => ({ ref: s.ref })),
-      peers: [...old.map((s) => s.ref), target.ref],
-      trace,
-      trail: trace.map(route),
-      title: "戻り値　" + target.name + " の値の分け方が利用先で異なる",
-      fact:
-        "宣言 " +
-        target.ref +
-        "。返す値は " +
-        target.keys.join("・") +
-        "。" +
-        treatments.join("。") +
-        "。扱いが分かれる値の組は " +
-        shown +
-        (pairs.length > 3 ? " ほか" + (pairs.length - 3) + "組" : "") +
-        "。" +
-        (old.length ? "今回の変更にかかる利用先は " + refs(fresh) + "。" : "ここに挙げた利用先は、どれも今回の変更にかかる。"),
-      ask: ASK,
-    })
-  }
   questions.sort((a, b) => a.declaration.localeCompare(b.declaration, "en"))
   metrics.questions = questions.length
-  return { questions, metrics, compared }
+  metrics.functions = counted.size
+  return { questions, metrics, compared, slices: slicer.slices, warnings: [...slicer.warnings] }
 }
 
 module.exports = { analyze }

@@ -115,10 +115,11 @@ class ReactFlow(unittest.TestCase):
     def test_unknown_does_not_become_a_question(self):
         record = self.probe("mixed")
         self.assertEqual(record["state"], "未確認")
-        # The screen could not be run at all. Stop instead of dropping the finding quietly.
-        stopped = cli.send("next", self.key, result=2)
-        self.assertIn("一問一答には進めません", stopped)
-        self.assertIn(record["reason"], stopped)
+        view = cli.send("next", self.key)
+        for text in ("今提示できる指摘はありません", "改善課題", "未確認", "chat-1", record["reason"]):
+            self.assertIn(text, view)
+        self.assertNotIn("【V1・", view)
+        self.assertIn(record["reason"], cli.send("next", self.key, "chat-1", result=2))
         usage = json.loads(cli.send("usage", self.key))
         self.assertEqual(usage["verification"]["unconfirmed"],
                          [{"item": "chat-1", "reason": record["reason"]}])

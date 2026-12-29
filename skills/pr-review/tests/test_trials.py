@@ -31,7 +31,8 @@ assert '--strict-mcp-config' in sys.argv and '--no-session-persistence' in sys.a
 assert arg('--tools') == '' and arg('--allowedTools') == 'mcp__localreview__review'
 assert arg('--max-budget-usd') == '2.5' and '--effort' not in sys.argv
 assert 'CLAUDE_EFFORT' not in os.environ and 'ANTHROPIC_DEFAULT_SONNET_MODEL' not in os.environ
-assert 'brief' in sys.stdin.read()
+prompt = sys.stdin.read()
+assert 'brief' in prompt and 'references/improvement.md' not in prompt
 def log(kind, **fields):
     print(json.dumps(dict(type=kind,session_id=arg('--session-id'),
                           timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),**fields)))

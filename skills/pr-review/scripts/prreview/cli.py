@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from . import __version__, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
+from . import __version__, improvements, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
 from .core import (
     ROOT,
     RUNS,
@@ -54,6 +54,10 @@ def parser():
     sub.add_parser("demo", help="架空のデータで練習用の回を作成")
     sessions = sub.add_parser("sessions", help="保存したレビューの一覧")
     sessions.add_argument("--repo", help="リポジトリ名で絞り込む")
+    q = sub.add_parser("improvements", help="未確認の改善課題を回またはプロジェクトごとに表示")
+    q.add_argument("review", nargs="?", metavar="REVIEW")
+    q.add_argument("--repo", help="指定したリポジトリの保存済みの回をまとめて確認")
+    q.add_argument("--json", action="store_true", help="改善課題と検証段階ごとの件数をJSONで返す")
     sub.add_parser("format", help="チャットから渡す報告の形式")
     sub.add_parser("verify", help="ローカルで解析器と提出書式の動作を確認")
     sub.add_parser("doctor", help="依存関係と途中で切れた記録の点検")
@@ -85,7 +89,7 @@ def parser():
         "topic",
         nargs="?",
         default="overview",
-        help="overview / inventory / builds / ci / architecture / dry / guide / P1 … / claims / units / questions",
+        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / guide / P1 … / claims / units / questions",
     )
     q.add_argument("--page", type=int, default=1)
     command("read", "変更前後の行を取り出す").add_argument(
@@ -233,6 +237,8 @@ def _dispatch(args):
         return verify()
     if c == "format":
         return bundle.format_text()
+    if c == "improvements":
+        return improvements.report(args.review, args.repo, args.json)
     if c == "sessions":
         return (
             "\n".join(

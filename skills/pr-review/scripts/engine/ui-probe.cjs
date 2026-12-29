@@ -13,6 +13,28 @@ const own = (o, key) => Object.hasOwn(o,key)
 const ident = name => typeof name==="string" && /^[$_a-zA-Z][\w$]*$/.test(name)
 const quote = x => JSON.stringify(x)
 
+// Only explicit members are definitions. Never traverse a literal value as a
+// mock, even if it contains a field named "kind". Paths must be unambiguous.
+const safeName = name => ident(name) && !["constructor","__proto__","prototype"].includes(name)
+const leafKinds = new Set(["value","return","request","stringify","children","error","throw","search","path"])
+function validateMock(name, def, budget, depth=0) {
+  check(safeName(name) && record(def),"invalid mock export")
+  check(depth<=4 && --budget.left>=0,"mock tree too large")
+  if(def.kind==="object" || def.kind==="factory"){
+    check(Object.keys(def).length===2 && record(def.members),"invalid mock members")
+    const children=Object.entries(def.members)
+    check(children.length>0 && children.length<=64,"invalid mock member count")
+    for(const [key,child] of children)validateMock(key,child,budget,depth+1)
+  }else if(def.kind==="prop"){
+    check(Object.keys(def).length===2 && safeName(def.key),"invalid mock prop")
+  }else if(def.kind==="identity"){
+    check(Object.keys(def).length===1,"invalid mock identity")
+  }else{
+    check(leafKinds.has(def.kind) && Object.keys(def).every(k=>["kind","value","when","otherwise"].includes(k)),
+      "invalid mock kind")
+  }
+}
+
 function graph(input) {
   const {entry, symbol="default", files, mocks={}, handlers=[], readers=[]}=input
   const {needed,lookup}=resolver(input)
@@ -39,9 +61,9 @@ function graph(input) {
     builtins.set(key,id)
     labels.set(id,"mock "+key)
     const lines=['import {make} from ":factory"']
+    const budget={left:256}
     for(const [i,[name,def]] of Object.entries(mock).entries()){
-      check(ident(name) && record(def) && !["constructor","__proto__","prototype"].includes(name),"invalid mock export")
-      check(["value","return","request","stringify","children","error","throw","search","path"].includes(def.kind),"invalid mock kind")
+      validateMock(name,def,budget)
       const encoded=quote([key,name,def])
       lines.push('const m'+i+'=make('+quote(encoded)+'); export {m'+i+' as '+name+'}')
     }
@@ -134,8 +156,15 @@ function bootstrap(send, browser, dom, config) {
   }
   globalThis.console=Object.freeze({log:log("log"),warn:log("warn"),error:log("error"),info:log("info"),debug:log("debug")})
   globalThis.setImmediate=fn=>{if(jobs.length>100)throw Error("too many jobs");jobs.push(fn)}
-  globalThis.__uiMake=encoded=>{
-    const [mod,name,def]=parse(encoded)
+  // Build all functions inside QuickJS. The JSON boundary never carries
+  // executable source or host functions. Methods keep their identity on render.
+  function make(mod,name,def){
+    let members
+    if(def.kind==="object" || def.kind==="factory"){
+      members=Object.fromEntries(Object.entries(def.members).map(([key,child])=>
+        [key,make(mod,name+"."+key,child)]))
+      if(def.kind==="object")return members
+    }
     if(def.kind==="value")return def.value
     if(def.kind==="error")return class extends Error {}
     if(def.kind==="children")return props=>props.children??null
@@ -144,6 +173,12 @@ function bootstrap(send, browser, dom, config) {
     return (...args)=>{
       if(calls.length>300)throw Error("too many calls")
       calls.push({module:mod,name})
+      if(def.kind==="factory")return {...members}
+      if(def.kind==="identity")return args[0]
+      if(def.kind==="prop"){
+        if(args[0]==null || !Object.hasOwn(args[0],def.key))throw Error("missing mock prop: "+def.key)
+        return args[0][def.key]
+      }
       if(def.kind==="request")return web.request(args[0],args[1],"json")
       if(def.kind==="throw")throw Error("simulated failure")
       if(def.kind==="stringify")return stringify(args[0])
@@ -151,6 +186,7 @@ function bootstrap(send, browser, dom, config) {
       return def.value
     }
   }
+  globalThis.__uiMake=encoded=>make(...parse(encoded))
   let root, functions
   const h=(...args)=>React.createElement(...args)
   const constants=new WeakMap()

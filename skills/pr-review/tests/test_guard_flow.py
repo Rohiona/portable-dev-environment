@@ -103,7 +103,18 @@ export function draft(v?: string) {
         shown_text = cli.send("context", key, "questions")
         for ref in ("repo/src/kind.ts:1", "repo/src/shown.ts:3", "repo/src/draft.ts:3"):
             self.assertIn(ref, shown_text)
-        self.assertIn("分け方が異なる関数 1件", cli.send("status", key))
+        self.assertIn("分岐・結果の差 1問", cli.send("status", key))
+        self.assertIn("静的候補", shown_text)
+        self.assertIn("追跡", cli.send("status", key))
+        overview = cli.send("context", key, "slices")
+        for t in found[0]["trace"]:
+            self.assertIn(t["ref"], overview)
+            detail = cli.send("context", key, t["sliceId"])
+            self.assertIn(t["ref"], detail)
+            self.assertIn("入力引数", detail)
+            self.assertIn("戻り値", detail)
+            self.assertIn("変更前", detail)
+        self.assertIn("指定の値の追跡記録", cli.send("context", key, "S999", result=2))
         # The question says where to read each caller, and a denial answers caller by caller.
         self.assertIn("repo/src/shown.ts:3　利用先の範囲 2-6 行。判定の行 3、4、5。null のとき 4 行へ入る。", shown_text)
         self.assertIn("repo/src/draft.ts:3　利用先の範囲 2-4 行。", shown_text)

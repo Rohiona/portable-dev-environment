@@ -57,6 +57,15 @@ class Portable(TestCase):
         self.assertEqual(self.bin.readlink(), self.home / "old-cli")
         self.assertTrue((self.skill / "keep").exists())
 
+    def test_improvement_reference_is_available_to_both_clients(self):
+        install.connect(self.home, install.plan(self.home, ["codex", "claude"], False))
+        guide = "references/improvement.md"
+        for entry in (self.skill, self.home / ".claude/skills/pr-review"):
+            with self.subTest(entry=entry):
+                self.assertIn(f"]({guide})", (entry / "SKILL.md").read_text())
+                self.assertTrue((entry / guide).samefile(install.SKILL / guide))
+                self.assertTrue((entry / guide).read_text().strip())
+
     def test_profiles_select_only_documents_inside_snapshot(self):
         config = self.home / "projects.json"
         base = self.home / "snapshot"

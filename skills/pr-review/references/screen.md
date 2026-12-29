@@ -74,6 +74,7 @@
 ```
 
 - observe は最終状態の text（表示文字列の連結）、visible（文字列配列）、url、alerts、requests、positions、permissions、timers、calls、readings のいずれか。配列の `length` や `requests.0.status` も指定可能。途中の画面が重要ならその操作で台本を終える。
+- 特定の模擬関数の呼び出し回数は `"observe":{"module":"transport","name":"load"}` で観測する。`ui.mocks` のモジュール指定子と export 名が両方一致する呼び出しを、初期描画から最後の操作まで数える。対象は `return`、`request`、`stringify`、`throw`、`factory`、`identity`、`prop`。入れ子の呼び出しは `useLabels.t` のようにドットで区切り、親とは分けて数える。例えば、再描画で取得が重複する場合は問題側を `"expected":1,"failure":2`、再描画しない対照を `"expected":1` とする。別の関数も含めた総数は `"observe":"calls.length"` で確認できる。
 - 警告・エラーが想定される場合は problem / control ごとに `"logs":[{"level":"error","text":"…"}]` を指定。通信、位置取得、タイマーが保留中の観測は、待機状態自体が検証対象のときに限り `"pending":"応答前の表示を調べる"` のように理由を示す。どちらかに当たって止まると、実際に出たログの level と text、待機中の通信の index と URL、タイマーが無くなるまでに進める時間が理由に出る。そのとおりに `logs` と操作を直す。`pending` を書いても、通信と位置取得がすべて応答済みでタイマーだけが残るときは、道具が時計を進めて観測を比べる。観測が変わる場合は、タイマーが動く前の画面で判定したことと進めた後の観測が、結果の理由に出る。
 - 問題と対照を新しい環境で動かし、逆順でも再実行。変更前にも同じ台本を適用する。一致した場合でも「条件付き再現」が上限。対照の不成立、結果の揺れ、想定外の警告やエラー、実行環境の不足は未確認。許可された範囲で設定や入力を整えて再試行する。実機に依存する事項は明示する。
 
@@ -85,4 +86,31 @@
 - 外部パッケージは読み込まない。対象とその依存が import する外部の指定子は、すべて模擬で定義する。指定子は import に書かれた文字列と同じにする。相対指定子も使え、同じ文字列の import すべてに効く。その模擬から import される名前は全部定義する。default import は `default` の名前で定義する。足りない指定子と名前は、止まった理由に一度に全部出る。読み方は[検証が止まったとき](verification.md#検証が止まったとき)。
 - kind は value（指定した value）、return（value を返す関数。when で第1引数の一致条件、otherwise で不一致時の値）、request、stringify、children（子要素を通す）、error（例外クラス）、throw、search（検索パラメータを返す関数）、path（パスを返す関数）。検証対象そのものや問題の判定は模擬しない。模擬・補助関数のある台本には `mock_basis` で根拠行を示す。
 
-React と React DOM の固定版を QuickJS 上で実行する。jsdom には限定した DOM 操作とデータだけを渡す。要素の style は値の代入と setProperty・getPropertyValue・removeProperty を扱う。PR の設定やスクリプトはホストで起動しない。実ブラウザーのレイアウト、外部CSS、インラインスクリプト、フォーム送信、リンクの既定遷移、実機の権限画面、DB、実通信、未処理の Promise 拒否の検出は対象外。記録には生の応答や本文を入れ得るため、実データやトークンを入力しない。
+### オブジェクトの中の関数を模擬する
+
+フックの戻り値から関数を取り出す場合、`return.value` の中に関数は書けない。`factory` を使う。例は `const {t} = useLabels()` の `t("save")` に対してキーをそのまま返し、`<Picker.Root value={current} />` に渡された値を文字として観測するための `ui.mocks`。
+
+```json
+{
+  "labels": {
+    "useLabels": {"kind":"factory","members":{
+      "t":{"kind":"identity"},
+      "locale":{"kind":"value","value":"ja"}
+    }}
+  },
+  "controls": {
+    "default":{"kind":"object","members":{
+      "Root":{"kind":"prop","key":"value"}
+    }}
+  }
+}
+```
+
+- `object` はオブジェクトを直接提供する。`factory` は呼ぶたびに外側のオブジェクトを作って返す。中の関数と入れ子の値は同じ画面の中で共有する。
+- `members` の各項目には他の模擬と同じ定義を使える。`identity` は第1引数、`prop` は第1引数の指定したプロパティを返す。`prop` で存在しないプロパティを読むと検証は停止する。
+- ドットを含まない英数字・`_`・`$` の識別子を使う。先頭の数字、`constructor`、`prototype`、`__proto__` は不可。各階層64項目、深さ4、1モジュール合計256定義まで。通常の `value` 内はデータのまま扱う。
+- `"observe":{"module":"labels","name":"useLabels.t"}` は内側の関数だけを数える。言語ごとの翻訳結果や実際の画面描画は別に確認する。判定したい状態を模擬側に書き込まず、対象の部品が決めた値を観測する。
+
+### 模擬環境の範囲
+
+React と React DOM の固定版を QuickJS 上で実行する。jsdom には限定した DOM 操作とデータだけを渡す。要素の `children` は直下の要素だけを DOM 順に返し、取得後の追加・削除も反映する。`firstElementChild`、`lastElementChild`、`childElementCount` もテキストノードを除く。要素の style は値の代入と setProperty・getPropertyValue・removeProperty を扱う。PR の設定やスクリプトはホストで起動しない。実ブラウザーのレイアウト、外部CSS、インラインスクリプト、フォーム送信、リンクの既定遷移、実機の権限画面、DB、実通信、未処理の Promise 拒否の検出は対象外。記録には生の応答や本文を入れ得るため、実データやトークンを入力しない。

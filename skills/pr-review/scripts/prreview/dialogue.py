@@ -1,6 +1,6 @@
 """One user decision per displayed scope. Only explicit user actions reach the draft queue."""
 
-from . import evidence
+from . import evidence, improvements
 from .core import board, lines, log, Problem, require, store_dir, code_root, validated_board
 from .intake import current, FINDS
 from .prepare import describe
@@ -133,7 +133,7 @@ def current_view(v, records):
     if records is None:
         return True
     return all(
-        (row := records.get(x["id"])) and row["state"] not in evidence.BLOCKED
+        (row := records.get(x["id"])) and row["state"] in evidence.CONFIRMED
         and v.get("verification") == receipt(row)
         for x in v["ids"]
     )
@@ -146,16 +146,18 @@ def ready(b, records):
     pending = [x["id"] for _, x in candidates if x["id"] not in records]
     require(not pending, "先に全候補の事実確認が必要です。" + "、".join(pending[:12])
             + "　evidence で確認し、probe で検証してください。")
-    stalled = [x for _, x in candidates if evidence.unfinished(records[x["id"]])]
-    # A finding nobody could check is not a finding to drop quietly. Stop where the person sees it.
-    require(not stalled, "\n".join([
-        f"検証で結論が出ていない指摘が {len(stalled)}件あります。一問一答には進めません。",
-        *(f"{x['id']}　{x['題']}　{records[x['id']]['reason'][:300]}" for x in stalled[:12]),
-        "理由を読み、台本や模擬を直して probe で再検証してください。道具や環境の不足で確かめられない場合は、"
-        "件数と理由を本人に伝えて止まります。本人が未確認のまま保留にすると決めた指摘だけ "
-        "defer ID 指摘ID --reason '本人の発言' で外せます。",
-    ]))
-    return [(q, x) for q, x in candidates if records[x["id"]]["state"] not in evidence.BLOCKED]
+    # All candidates have an attempt. Only positive evidence grants a view.
+    return [(q, x) for q, x in candidates if records[x["id"]]["state"] in evidence.CONFIRMED]
+
+
+def with_notice(run, b, records, text):
+    # Never persist a queue snapshot with a view. A later probe on another
+    # item must update the notice without invalidating this answer.
+    notice = improvements.notice(run, improvements.tasks(run, b, records))
+    if not notice:
+        return text
+    count = sum(evidence.state(records.get(x["id"])) in evidence.CONFIRMED for _, x in ordered(b))
+    return f"確認済み・未回答 {count}件　{notice}\n\n{text}"
 
 
 def remaining_observations(c):
@@ -181,6 +183,11 @@ def status(run):
     open_items = list(ordered(b))
     unresolved = unresolved_groups(b, c)
     held = sum(a["action"] == "保留" for a in answers.values())
+    records = proofs(run, b)
+    states = ([evidence.state(records.get(x["id"])) for _, x in open_items]
+              if records is not None else [])
+    # Unconfirmed and refuted items have neither an answer nor a question.
+    unanswered = len(open_items) - states.count(evidence.UNKNOWN) - states.count(evidence.REFUTED)
     result = [describe(run)]
     if not (run / "done.json").exists():
         result.append(
@@ -196,7 +203,7 @@ def status(run):
             if c[key]:
                 result.append(label + "　" + "、".join(c[key]))
     result.append(
-        f"未回答 {len(open_items)}件、保留 {held}件、判断済み {len(answers) - held}件、"
+        f"未回答 {unanswered}件、保留 {held}件、判断済み {len(answers) - held}件、"
         f"未確認の論点 {len(unresolved)}件、対象外の題 {len(remaining_observations(c))}件。"
     )
     if c["notes"]:
@@ -205,13 +212,17 @@ def status(run):
         )
     if b["stop"]:
         result.append("中断した担当があるため確認範囲は部分的です。")
-    records = proofs(run, b)
     if records is not None and (run / "done.json").exists():
-        states = [evidence.state(records.get(x["id"])) for _, x in open_items]
         stalled = sum(evidence.unfinished(records.get(x["id"])) for _, x in open_items)
         result.append(f"検証前 {states.count(evidence.PENDING)}件、未確認 {states.count(evidence.UNKNOWN)}件"
                       f"（うち検証で結論が出ていないもの {stalled}件）、"
                       f"反証済み {states.count(evidence.REFUTED)}件。evidence {run.name} で根拠を確認。")
+        tasks = improvements.tasks(run, b, records)
+        if tasks:
+            if not unanswered:
+                result.append("確認済み分の一問一答完了・未確認事項あり。" if answers
+                              else "一問一答の対象は0件です。未確認事項があります。")
+            result.append(improvements.notice(run, tasks))
     return "\n".join(result)
 
 
@@ -299,7 +310,7 @@ def present(run, target=None, *, more=False):
     v = board.next_view(base)
     records = proofs(run, b)
     row = records[i] if records is not None else None
-    others = sum(p["id"] != i and (records is None or records[p["id"]]["state"] not in evidence.BLOCKED)
+    others = sum(p["id"] != i and (records is None or records[p["id"]]["state"] in evidence.CONFIRMED)
                  for p in q["指摘"])
     if more:
         text = f"【{v}・{i}】\n" + detail_text(run, b, i)
@@ -335,7 +346,7 @@ def present(run, target=None, *, more=False):
     # One view binds to one ID. Only an explicit multi-view answer can cover more.
     a = {**q, "代表": i, "指摘": [x]}
     board.note_view(base, a, more, text=text, number=v, verification=receipt(row) if row else None)
-    return text
+    return with_notice(run, b, records, text)
 
 
 def later(run, view, note):
@@ -408,13 +419,19 @@ def stats(run):
     confirmed = [a for a in b["answered"] if a["action"] != "保留"]
     s["現在の確定回答数"] = len({x["a"] for x in confirmed})
     s["現在の確定指摘数"] = sum(len(x["指摘"]) for x in confirmed)
-    s["未回答指摘数"] = len(list(ordered(b)))
+    remaining = list(ordered(b))
+    s["未回答指摘数"] = len(remaining)
     s["保留指摘数"] = sum(len(x["指摘"]) for x in b["answered"] if x["action"] == "保留")
     records = proofs(run, b)
     if records is not None:
         from collections import Counter
         states = Counter(evidence.state(records.get(i)) for i, x in b["X"].items() if x["kind"] in FINDS)
         s["検証状態"] = dict(states)
+        s["未回答指摘数"] = sum(
+            evidence.state(records.get(x["id"])) not in (evidence.UNKNOWN, evidence.REFUTED)
+            for _, x in remaining
+        )
+        s["未確認の改善課題数"] = len(improvements.tasks(run, b, records))
         s["検証情報"] = evidence.budget(run)
     s["時間の範囲"] = "初回表示から記録まで。離席・調査時間を含む。"
     return s
@@ -431,7 +448,7 @@ def selected(run):
             continue
         body = b["X"][i]["body"]
         if records is not None:
-            require(i in records and records[i]["state"] not in evidence.BLOCKED
+            require(i in records and records[i]["state"] in evidence.CONFIRMED
                     and b["verified"].get(i) == receipt(records[i]), "検証記録が一致しません。")
         result[i] = dict(
             id=i,
@@ -499,5 +516,5 @@ def resume(run):
             and v.get("text")
             and all(remaining.get(x["id"]) == x["sha"] for x in v["ids"])
         ):
-            return v["text"]
+            return with_notice(run, b, records, v["text"])
     return present(run)

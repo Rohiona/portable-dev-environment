@@ -19,8 +19,11 @@ CONDITIONAL = "条件付き再現"
 REFUTED = "反証済み"
 UNKNOWN = "未確認"
 DOCUMENT = "資料照合"
+STRUCTURE = "構造照合"
+DUPLICATE = "重複照合"
 PENDING = "検証前"
 BLOCKED = {PENDING, UNKNOWN, REFUTED}
+CONFIRMED = {PASS, CONDITIONAL, DOCUMENT, STRUCTURE, DUPLICATE}
 # Why a check ended without confirming the finding. The first two are results of a
 # completed check. The others mean the finding has not been checked yet.
 NOT_SEEN, CONTRARY = "試した条件では起きず", "指摘と異なる結果"
@@ -620,6 +623,7 @@ def history(run, board):
             e.get("head") == info["head"] and e.get("base") == info["base"],
             "検証対象の版が一致しません。",
         )
+        require(e["state"] in CONFIRMED | {UNKNOWN, REFUTED}, "不明な検証状態です。記録を確認してください。")
         key = e["item"]
         if key in board["X"] and e["sha"] == board["X"][key]["sha"]:
             if (e["state"] in (PASS, CONDITIONAL) and "ui" in e["plan"]
@@ -664,8 +668,11 @@ def show(row):
             t = json.dumps(obj, ensure_ascii=False)
             return t if len(t) <= 70 else t[:69] + "…"
 
+        target = spec.get("symbol", spec.get("observe", ""))
+        if isinstance(target, dict):
+            target = f"{_line(target.get('module', ''), 160)} / {_line(target.get('name', ''), 100)} の呼び出し回数"
         s.append(
-            f"{spec.get('symbol',spec.get('observe',''))}　期待 {short(spec['problem']['expected'])}、"
+            f"{target}　期待 {short(spec['problem']['expected'])}、"
             f"観測 {short(proof['repo']['actual'])}、対照 {short(proof['repo']['control'])}"
         )
     if "comparison" in proof:
@@ -773,8 +780,15 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None):
         revision=revision,
         ms=round(1000 * (time.monotonic() - started)),
     )
+    if verdict == UNKNOWN:
+        from .improvements import snapshot
+        record["improvement"] = snapshot(item, record)
     record["id"] = digest(safe_bytes(record, 2_000_000) + os.urandom(16))[:20]
     log(run / "verification.jsonl", record)
-    note = ("\n検証で結論が出ていません。このままでは一問一答に進めません。理由を読んで台本を直すか、"
-            "直せない場合は本人に伝えてください。" if unfinished(record) else "")
+    note = ""
+    if verdict == UNKNOWN:
+        note = "\n" + ("検証で結論が出ていません。" if unfinished(record) else "")
+        note += f"未確認の改善課題に記録しました。根拠と準備は pr-review improvements {run.name} で確認できます。"
+    elif state(prev) == UNKNOWN:
+        note = "\n改善課題の再検証が完了しました。"
     return f"{key}　{show(record)}{note}\n{budget(run)}"

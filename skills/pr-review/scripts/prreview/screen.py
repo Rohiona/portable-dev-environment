@@ -64,6 +64,54 @@ def scenario(data, readers):
         if "props" in step:require(isinstance(step["props"],dict) and "instances" not in data,"単一部品の props を指定してください。")
 
 
+_LEAVES = {"value","return","request","stringify","children","error","throw","search","path"}
+_CALLABLES = {"return","request","stringify","throw","factory","identity","prop"}
+
+
+def _mock_name(name):
+    return (isinstance(name, str) and re.fullmatch(r"[$_a-zA-Z][\w$]*", name, re.ASCII)
+            and name not in ("constructor", "__proto__", "prototype"))
+
+
+def _validate_exports(exports):
+    """Mirror the guest loader's bounds. Only 'members' contains nested mocks."""
+    count = 0
+
+    def visit(defs, prefix, depth):
+        nonlocal count
+        require(isinstance(defs, dict) and len(defs) <= 64 and (depth == 0 or defs),
+                "模擬の members には1〜64件の名前と定義を指定してください。")
+        require(depth <= 4, "模擬の members は4階層までです。")
+        count += len(defs)
+        require(count <= 256, "模擬は1モジュールにつき合計256件までです。")
+        for name, definition in defs.items():
+            require(_mock_name(name), "模擬の名前はドットを含まない識別子にしてください。")
+            path = prefix + name
+            require(isinstance(definition, dict) and isinstance(definition.get("kind"), str),
+                    f"{path} に模擬の kind を指定してください。")
+            kind = definition["kind"]
+            if kind in ("object", "factory"):
+                ev.fields(definition, ("kind", "members"))
+                visit(definition["members"], path + ".", depth + 1)
+            elif kind == "prop":
+                ev.fields(definition, ("kind", "key"))
+                require(_mock_name(definition["key"]), f"{path} の key に属性名を指定してください。")
+            elif kind == "identity":
+                ev.fields(definition, ("kind",))
+            else:
+                require(kind in _LEAVES, f"{path} の模擬方法に対応していません。")
+                ev.fields(definition, ("kind",), ("value","when","otherwise"))
+    visit(exports, "", 0)
+
+
+def _logged_mock(mocks, module, path):
+    parts = path.split(".")
+    mock = mocks.get(module, {}).get(parts[0], {})
+    for key in parts[1:]:
+        mock = mock.get("members", {}).get(key, {})
+    return mock.get("kind") in _CALLABLES
+
+
 def validate(ui, scenes):
     ev.fields(ui,("entry",),("symbol","handlers","readers","mocks","files"))
     require(isinstance(ui.get("files",[]),list),"files は配列です。")
@@ -83,9 +131,7 @@ def validate(ui, scenes):
     require(isinstance(mocks,dict) and len(mocks)<=64,"模擬モジュールの指定が不正です。")
     for key,defs in mocks.items():
         require(isinstance(defs,dict) and key and len(key)<500,"模擬の指定が不正です。")
-        for definition in defs.values():
-            ev.fields(definition,("kind",),("value","when","otherwise"))
-            require(definition["kind"] in ("value","return","request","stringify","children","error","throw","search","path"),"未対応の模擬方法です。")
+        _validate_exports(defs)
     for sc in scenes:scenario(sc,len(ui.get("readers",[])))
     return list(dict.fromkeys(names))
 
@@ -196,6 +242,12 @@ def changes(a,b):
 
 
 def observe(frame,field):
+    if isinstance(field,dict):
+        calls=frame.get("calls")
+        if not isinstance(calls,list) or not all(isinstance(row,dict) and
+                isinstance(row.get("module"),str) and isinstance(row.get("name"),str) for row in calls):
+            raise ev.Unavailable("模擬関数の呼び出し記録を確認できません。")
+        return sum(row["module"]==field["module"] and row["name"]==field["name"] for row in calls)
     path=field.split(".")
     require(path[0] in OBSERVE and len(path)<=5,"観測する項目を確認してください。")
     value=frame
@@ -357,7 +409,6 @@ def verify(run,info,tree,item,spec,proof):
     ev.fields(spec,("ui","condition","basis","observe","problem","control"),("mock_basis",))
     ev.cite(run,info,tree,spec["basis"])
     ev.clean(spec["condition"])
-    ev.clean(spec["observe"],100)
     for k in ("problem","control"):
         case=spec[k]
         ev.fields(case,("scenario","expected",*(["failure"] if k=="problem" else [])),("logs","pending"))
@@ -365,6 +416,14 @@ def verify(run,info,tree,item,spec,proof):
     ui=spec["ui"]
     prob,control=spec['problem'],spec['control']
     validate(ui,[prob["scenario"],control["scenario"]])
+    field=spec["observe"]
+    if isinstance(field,dict):
+        ev.fields(field,("module","name"))
+        ev.clean(field["module"],499)
+        ev.clean(field["name"],500)
+        require(_logged_mock(ui.get("mocks",{}),field["module"],field["name"]),
+                "観測する module と name は呼び出しを記録する模擬関数から選んでください。")
+    else:ev.clean(field,100)
     require(not ev.same(prob["failure"],prob["expected"]),"期待値と問題の観測値が同じです。")
     require(prob["scenario"].get("hidden")==control["scenario"].get("hidden"),
             "非表示を判定する条件は両方の画面でそろえてください。")

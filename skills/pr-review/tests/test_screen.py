@@ -66,6 +66,56 @@ def plan():
                 control={"scenario": normal, "expected": "loaderror"})
 
 
+class CallObservation(unittest.TestCase):
+    def test_nested_declarations_are_bounded_and_literal_values_stay_data(self):
+        def validate(definition):
+            screen.validate({"entry":FILE,"mocks":{"lib":{"read":definition}}}, [{"steps":[]}])
+
+        leaf = {"kind":"identity"}
+        def obj(child):
+            return {"kind":"object", "members":{"data":child}}
+        deep = obj(obj(obj(obj(leaf))))
+        validate(deep)
+        validate({"kind":"value", "value":{"kind":"object", "members":{"bad":{"kind":"js"}}}})
+        for bad in (
+            obj(deep), obj({"kind":"js"}), obj(None), obj({"kind":"prop", "key":"__proto__"}),
+            {"kind":"object","members":{"x.y":leaf}}, {"kind":"factory","members":[]},
+            {"kind":"object","members":{"prototype":leaf}}, {"kind":"factory","members":{}},
+            {"kind":"factory","members":{"x":leaf},"value":0}, {"kind":"identity","code":"invalid"},
+            {"kind":"return","members":{"x":leaf}}, {"kind":"object","members":{"k"+str(i):leaf for i in range(65)}},
+            {"kind":"factory","members":{"k"+str(i):obj(obj(obj(leaf))) for i in range(64)}},
+        ):
+            with self.subTest(kind=bad["kind"]), self.assertRaises(Problem):
+                validate(bad)
+
+    def test_count_label_preserves_other_observations(self):
+        spec = plan()
+        spec["problem"]["expected"] = 1
+        row = dict(state=evidence.CONDITIONAL, reason="確認", plan=spec, proof=dict(repo=dict(actual=2, control=1)))
+        spec["observe"] = dict(module="./transport.v2", name="load")
+        self.assertIn("./transport.v2 / load の呼び出し回数　期待 1、観測 2、対照 1", evidence.show(row))
+        spec["observe"] = "calls.length"
+        self.assertIn("calls.length　期待 1、観測 2、対照 1", evidence.show(row))
+        spec["symbol"] = "format"
+        self.assertIn("format　期待 1、観測 2、対照 1", evidence.show(row))
+
+    def test_count_only_the_selected_module_and_export(self):
+        target = dict(module="./transport.v2", name="load")
+        other = [dict(target, name="style"), dict(target, module="cache")]
+        a, b = final("", calls=other), final("", calls=[target, *other, target])
+        spec = plan()
+        spec["observe"] = target
+        spec["problem"].update(expected=2, failure=0)
+        spec["control"]["expected"] = 2
+        result = observed(spec, a, b, a)
+        self.assertEqual((result["state"], result["actual"], result["control"]), ("問題を観測", 0, 2))
+        frame = b["frames"][0]
+        self.assertEqual(screen.observe(frame, "calls.length"), 4)
+        self.assertEqual(screen.observe(frame, "calls.1.name"), "style")
+        with self.assertRaises(evidence.Unavailable):
+            screen.observe({}, target)
+
+
 class Screen(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -76,10 +126,17 @@ class Screen(unittest.TestCase):
         (t.REPO/"src/label.ts").write_text("export const format = s => 'card-' + s")
         (t.REPO/"src/outer.tsx").write_text(OUTER)
         (t.REPO/"src/notice.tsx").write_text(NOTICE)
+        (t.REPO/"src/options.tsx").write_text("""import React from "react"
+import controls, {useOptions} from "toolkit"
+export default function Field({active}) {
+  const {labels, fallback} = useOptions()
+  return <controls.Label value={active ? labels.translate("active") : fallback}/>
+}
+""")
         packages = {"": {}, "node_modules/react": {"version": "18.3.1"},
                     "node_modules/react-dom": {"version": "18.3.1"}}
         (t.REPO/"package-lock.json").write_text(json.dumps(dict(lockfileVersion=3, packages=packages)))
-        t.git("add", "--", FILE, "src/label.ts", "src/outer.tsx", "src/notice.tsx", "package-lock.json")
+        t.git("add", "--", FILE, "src/label.ts", "src/outer.tsx", "src/notice.tsx", "src/options.tsx", "package-lock.json")
         t.git("commit", "-qm", "card before")
         path.write_text(CODE)
         t.git("add", "--", FILE)
@@ -135,6 +192,62 @@ class Screen(unittest.TestCase):
         self.assertIn("計測中",t.send("budget",self.key,"continue","続行"))
         t.send("budget",self.key,"end")
 
+    def test_mock_call_observation_uses_logged_exports(self):
+        info = load(self.root/"source.json")
+        tree = evidence.artifact(self.root, info, "tree-id.json")
+        spec = plan()
+        spec.update(observe={"module": "./label", "name": "format"}, mock_basis="repo/src/card.tsx:2")
+        spec["ui"]["mocks"] = {"./label": {"format": {"kind": "return", "value": "formatted"},
+                                          "Badge": {"kind": "children"}}}
+        spec["problem"].update(expected=1, failure=0)
+        spec["control"]["expected"] = 1
+        for key, op in (("problem", "reject"), ("control", "resolve")):
+            spec[key]["scenario"] = dict(steps=[dict(op="click", selector="#load"),
+                                               dict(op=op, index=0, value={"title": "card"})])
+        item = {"body": {"refs": [LINE]}}
+        proof = {}
+        state, _ = screen.verify(self.root, info, tree, item, spec, proof)
+        self.assertEqual(state, evidence.CONDITIONAL)
+        for side in ("repo", "before"):
+            self.assertEqual((proof[side]["actual"], proof[side]["control"]), (0, 1))
+        # A typo or a mock whose calls are never logged must not look like zero calls.
+        for field in [dict(module="./unknown", name="format"), dict(module="./label", name="Badge"),
+                      dict(module="./label"), dict(spec["observe"], extra=True), dict(module=[], name="format")]:
+            with self.subTest(field=field), self.assertRaises(Problem):
+                screen.verify(self.root, info, tree, item, dict(spec, observe=field), {})
+
+    def test_factory_and_object_preview_and_verify(self):
+        mocks = {"toolkit":{
+            "default":{"kind":"object","members":{"Label":{"kind":"prop","key":"value"}}},
+            "useOptions":{"kind":"factory","members":{
+                "labels":{"kind":"object","members":{"translate":{"kind":"identity"}}},
+                "fallback":{"kind":"value","value":"idle"}}},
+        }}
+        ui = {"entry":"src/options.tsx", "mocks":mocks}
+        active = {"props":{"active":True},"steps":[]}
+        inactive = {"props":{"active":False},"steps":[]}
+        for scene,expected in ((active,"active"),(inactive,"idle")):
+            frame = json.loads(t.send("ui-preview",self.key,"--full",stdin=dict(ui=ui,scenario=scene)))["frames"][-1]
+            self.assertEqual(frame["text"],expected)
+        key = {"module":"toolkit","name":"useOptions.labels.translate"}
+        spec = dict(ui=ui,condition="ラベルを用意した場合だけ翻訳が呼ばれる",observe=key,
+                    basis="desc.md:1",mock_basis="repo/src/options.tsx:2",
+                    problem=dict(scenario=inactive,expected=1,failure=0),
+                    control=dict(scenario=active,expected=1))
+        item = {"body":{"refs":["repo/src/options.tsx:5"]}}
+        info = load(self.root/"source.json")
+        tree = evidence.artifact(self.root, info, "tree-id.json")
+        proof = {}
+        state,_ = screen.verify(self.root,info,tree,item,spec,proof)
+        self.assertEqual(state,evidence.CONDITIONAL)
+        for side in ("repo","before"):
+            self.assertEqual((proof[side]["actual"],proof[side]["control"]),(0,1))
+            self.assertEqual(proof[side]["observations"],proof[side]["replay"])
+        for name in ("default","useOptions.labels","useOptions.missing","useOptions.fallback",
+                     "useOptions..translate","useOptions.labels.translate.bad"):
+            with self.subTest(name=name), self.assertRaises(Problem):
+                screen.verify(self.root,info,tree,item,dict(spec, observe=dict(key,name=name)),{})
+
     def test_invalid_plan(self):
         s=plan()
         sc=s["problem"]["scenario"]
@@ -165,9 +278,10 @@ class Screen(unittest.TestCase):
         del row["proof"]["repo"]["react"]
         path.write_text(json.dumps(row)+"\n")
         original = path.read_bytes()
-        stopped=t.send("next",self.key,result=2)
-        self.assertIn("未照合",stopped)
-        self.assertIn("一問一答には進めません",stopped)
+        view=t.send("next",self.key)
+        for text in ("今提示できる指摘はありません","改善課題","未確認","未照合"):
+            self.assertIn(text,view)
+        self.assertIn("未照合",t.send("next",self.key,"chat-1",result=2))
         self.assertIn("未照合",t.send("usage",self.key))
         self.assertEqual(path.read_bytes(),original)
         self.assertIn("条件付き再現",t.send("probe",self.key,"chat-1","--replay"))
@@ -253,7 +367,8 @@ class Screen(unittest.TestCase):
         said=t.send("probe",self.key,"chat-1",stdin=card)
         self.assertIn("判定できず　通信・位置情報・タイマーに待機中の処理があります。　"
                       "problem 側　通信 index 0 GET /cards　control 側　通信 index 0 GET /cards",said)
-        self.assertIn("検証で結論が出ていません",said)
+        self.assertIn("改善課題",said)
+        self.assertNotIn("一問一答に進めません",said)
 
     def test_stop_reason_holds_whatever_the_log_or_script_says(self):
         spec=plan()

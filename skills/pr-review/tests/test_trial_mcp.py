@@ -74,7 +74,7 @@ class TrialMCP(unittest.TestCase):
                 answer = mcp.reply(self.run,call("manual",[topic]))
                 doc = ROOT.parent / "references" / (topic+".md")
                 self.assertEqual(answer["content"][0]["text"],doc.read_text())
-            for args in ([], ["setup"], [".."], ["../SKILL"], ["screen.md"], ["screen","submit"]):
+            for args in ([], ["setup"], ["improvement"], [".."], ["../SKILL"], ["screen.md"], ["screen","submit"]):
                 self.assertTrue(mcp.reply(self.run,call("manual",args))["isError"])
             self.assertTrue(mcp.reply(self.run,call("manual",["screen"],payload={}))["isError"])
             child.assert_not_called()

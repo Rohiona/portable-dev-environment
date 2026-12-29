@@ -6,8 +6,12 @@ const path = require("node:path")
 const worker = path.resolve(__dirname, "../scripts/engine/ui-probe.cjs")
 
 function render(source, ...scenarios) {
+  return renderWithMocks({}, source, ...scenarios)
+}
+
+function renderWithMocks(mocks, source, ...scenarios) {
   const entry = "screen.tsx"
-  const input = { entry, reactVersion:"18.3.1", files: { [entry]: source }, cases: scenarios.map(scene => ({ args: [scene] })) }
+  const input = { entry, reactVersion:"18.3.1", mocks, files: { [entry]: source }, cases: scenarios.map(scene => ({ args: [scene] })) }
   const child = spawnSync(process.execPath, ["--no-warnings", worker], {
     input: JSON.stringify(input), encoding: "utf8", timeout: 15000,
   })
@@ -150,6 +154,56 @@ assert.equal(partial.error, "incomplete mock")
 assert.deepEqual(partial.detail,
   { incomplete: [{ name: "lib", names: ["b", "c"], files: ["screen.tsx"], more: 0 }] })
 
+// Both cases call the hook. Only an enabled button reads and applies the color.
+const object = members => ({ kind: "object", members })
+const colors = {
+  default: object({ palette: object({ get: { kind: "return", when: "sky", value: "blue", otherwise: "gray" } }) }),
+  useOptions: { kind: "factory", members: { apply: { kind: "identity" } } },
+}
+const pick = { op: "click", selector: "#pick" }
+const [enabled, locked] = renderWithMocks({ colors }, `import theme, { useOptions } from "colors"
+export default function Picker({ locked }) {
+  const { apply } = useOptions()
+  function pick() {
+    if (!locked) alert(apply(theme.palette.get("sky"), "fallback"))
+  }
+  return <button id="pick" onClick={pick}>Pick</button>
+}`, { steps: [pick] }, { props: { locked: true }, steps: [pick] })
+const hookCall = { module: "colors", name: "useOptions" }
+assert.deepEqual(enabled[0].calls, [hookCall])
+assert.deepEqual(enabled[1].calls, [
+  hookCall, { module: "colors", name: "default.palette.get" }, { module: "colors", name: "useOptions.apply" },
+])
+assert.deepEqual(enabled[1].alerts, ["blue"])
+assert.deepEqual(locked[1].calls, [hookCall])
+assert.deepEqual(locked[1].alerts, [])
+
+// A value can look exactly like a definition, even inside a nested mock.
+const data = object({ read: { kind: "identity" } })
+const [literal] = renderWithMocks({ lib: { api: object({
+  item: { kind: "value", value: data }, load: { kind: "return", value: data },
+}) } }, `import { api } from "lib"
+export default function Card() { return <p>{JSON.stringify([api.item, api.load()])}</p> }`, { steps: [] })
+assert.deepEqual(JSON.parse(literal[0].text), [data, data])
+assert.deepEqual(literal[0].calls, [{ module: "lib", name: "api.load" }])
+
+// Check the whole definition before execution, including uncalled factories.
+const checkMock = api => stop("export default function Card() { return <p>ok</p> }", { mocks: { lib: { api } } })
+const depthFour = object({ a: object({ b: object({ c: object({ d: { kind: "identity" } }) }) }) })
+assert.equal(checkMock(depthFour).ok, true)
+for (const invalid of [
+  object({ child: { kind: "unknown" } }),
+  { kind: "factory", members: { child: null } },
+  { kind: "factory", members: [] },
+  object({ "a.b": { kind: "identity" } }),
+  object({ constructor: { kind: "identity" } }),
+  object({ extra: depthFour }),
+]) {
+  const result = checkMock(invalid)
+  assert.equal(result.ok, false, JSON.stringify(invalid))
+  assert.match(result.error, /mock/)
+}
+
 // The parent asks for the next files. It also learns which import of the entry pulls in the most.
 const wide = stop(`import { one } from "./near"
 import { two } from "./far"
@@ -198,5 +252,35 @@ export default function Card() {
   return <p>{seen}</p>
 }`, { steps: [] })
 assert.equal(styled[0].text, "none|none||")
+
+// Keep a reference across React commits. Text nodes and grandchildren never
+// become entries, even when the first direct element changes.
+const [children] = render(`import { useLayoutEffect, useRef } from "react"
+export default function List({prepend=false, clear=false}) {
+  const parent = useRef(null), saved = useRef(null)
+  useLayoutEffect(() => {
+    const box = parent.current
+    const list = saved.current ??= box.children
+    alert(JSON.stringify({
+      same: list === box.children, collection: list instanceof HTMLCollection, firstNode: box.firstChild.nodeType,
+      length: list.length, count: box.childElementCount, tags: [...list].map(x => x.tagName),
+      first: box.firstElementChild?.tagName ?? null, last: box.lastElementChild?.tagName ?? null,
+      indexed: list[0]?.tagName ?? null, item: list.item(0) === box.firstElementChild,
+      outOfBounds: list.item(list.length), named: list.namedItem("tail") === box.lastElementChild,
+    }))
+  })
+  return <div ref={parent}>start{prepend && <em>A</em>}{!clear && <span id="tail"><b>B</b></span>}end</div>
+}`, { steps: [
+  { op: "render", props: { prepend: true } },
+  { op: "render", props: { clear: true } },
+  { op: "render", props: {} },
+] })
+for (const [i, tags] of [["SPAN"], ["EM", "SPAN"], [], ["SPAN"]].entries()) {
+  assert.deepEqual(JSON.parse(children.at(-1).alerts[i]), {
+    same: true, collection: true, firstNode: 3, length: tags.length, count: tags.length, tags,
+    first: tags[0] ?? null, last: tags.at(-1) ?? null, indexed: tags[0] ?? null,
+    item: true, outOfBounds: null, named: true,
+  })
+}
 
 console.log("OK")

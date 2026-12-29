@@ -402,7 +402,7 @@ function summarize(groups, metrics) {
   return questions
 }
 
-function analyze(root, text) {
+function analyze(root, text, beforeRoot) {
   const metrics = { candidates: 0, typed: 0, comparable: 0, consensus: 0, questions: 0, sites: 0 }
   const changes = parseChanges(text)
   const fileRoot = path.resolve(root)
@@ -413,7 +413,7 @@ function analyze(root, text) {
   // The comparison between callers of one function needs the same strict
   // program. It is a separate question: its failure must not drop the guards.
   try {
-    result.returns = require("./return-use.cjs").analyze(program, fileRoot, changes)
+    result.returns = require("./return-use.cjs").analyze(program, fileRoot, changes, beforeRoot)
   } catch {
     result.returns = { questions: [], warnings: ["戻り値の扱いの比較に失敗。関数の利用先は差分で確認してください。"] }
   }
@@ -421,6 +421,6 @@ function analyze(root, text) {
 }
 module.exports = { analyze, collect, parseChanges }
 if (require.main === module) {
-  const [root, diff] = process.argv.slice(2)
-  process.stdout.write(JSON.stringify(analyze(root, fs.readFileSync(diff, "utf8"))))
+  const [root, diff, beforeRoot] = process.argv.slice(2)
+  process.stdout.write(JSON.stringify(analyze(root, fs.readFileSync(diff, "utf8"), beforeRoot)))
 }

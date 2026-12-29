@@ -24,7 +24,7 @@ from .core import (
     stamp,
 )
 from .snapshot import resolve_source, snapshot, allowed, inventory_overview, inventory_report, project_folder
-from . import projects, store_docs, related, builds, ci, structure, dry, __version__
+from . import slicing, projects, store_docs, related, builds, ci, structure, dry, __version__
 
 PART = re.compile(r"(?m)^diff --git ")
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -113,7 +113,7 @@ def machine(root, files, project=""):
     if not large and any(f[0].endswith(TS) for f in files):
         work.update(
             parts=("parts/parts2.cjs", [repo, root / "diff.txt", "--observations"]),
-            guards=("parts/ts-guards.cjs", [repo, root / "diff.txt"]),
+            guards=("parts/ts-guards.cjs", [repo, root / "diff.txt", root / "before"]),
             questions=("ask2/ask2.cjs", [repo, root / "diff.txt", "--json"]),
         )
         if workspace:
@@ -145,6 +145,7 @@ def machine(root, files, project=""):
     # Callers of one function compared with each other. Kept apart from the
     # guard questions: it has no earlier agreement to measure against.
     returns = guards.get("returns", {})
+    slicing.attach(returns)
     focus = list(parts.get("observations", []))
     focus.extend(dict(q, focus=True) for q in returns.get("questions", []))
     problems.extend(parts.get("warnings", []))
@@ -167,6 +168,7 @@ def machine(root, files, project=""):
         dry=candidate_data,
         **({"terraform": tf["metrics"]} if tf else {}),
         **({"ts_guards": guards["metrics"]} if guards else {}),
+        **({"slices": returns["slices"]} if returns.get("slices") else {}),
         **({"return_use": returns["metrics"]} if returns.get("metrics") else {}),
     )
 
@@ -331,9 +333,11 @@ def describe(run):
         )
     if uses := plan.get("return_use"):
         s.append(
-            f"戻り値　利用先どうしを比べた関数 {uses['functions']}件、"
-            f"分け方が異なる関数 {uses['questions']}件（値の組 {uses['pairs']}）。"
+            f"戻り値　解析対象の関数 {uses['functions']}件、"
+            f"分岐・結果の差 {uses['questions']}問（値の組 {uses['pairs']}）。"
         )
+    if plan.get("slices"):
+        s.append(slicing.overview(plan, run.name))
     if tf := plan.get("terraform"):
         coverage = ""
         if "candidates" in tf:
@@ -406,6 +410,8 @@ def context_text(run, topic, plan=None):
         s = [structure.report(root)]
     elif topic == "dry":
         s = [dry.report(root)]
+    elif topic == "slices" or re.fullmatch(r"S[1-9][0-9]*", topic):
+        s = slicing.report(plan, topic)
     elif topic == "questions":
         s = [question_text(i, q) for i, q in enumerate(plan["questions"], 1)]
     elif topic == "claims":
@@ -419,7 +425,7 @@ def context_text(run, topic, plan=None):
             (root / "packets" / (topic + ".txt")).read_text(),
         ]
     else:
-        raise Problem("overview, inventory, builds, ci, architecture, dry, guide, questions, claims, units または P1 等を指定してください。")
+        raise Problem("overview, inventory, builds, ci, architecture, dry, slices, S1, guide, questions, claims, units または P1 等を指定してください。")
     return "\n".join(s) or "該当なし"
 
 

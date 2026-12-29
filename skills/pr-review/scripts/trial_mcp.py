@@ -26,7 +26,7 @@ ACTIONS = {
     "ui-preview": "", "probe": ITEM, "evidence": f"({ITEM})?", "compare-dry": r"D[1-9][0-9]*",
     "related": r"(P[1-9][0-9]*)?", "budget": r"(start|status|end)?",
     "inspect": rf"{ITEM}|(?:T|問い)[1-9][0-9]*", "amend": rf"{ITEM}|(?:T|問い)[1-9][0-9]*",
-    "context": r"(overview|guide|inventory|builds|ci|architecture|dry|questions|claims|units|P[1-9][0-9]*)?",
+    "context": r"(overview|guide|inventory|builds|ci|architecture|dry|slices|S[1-9][0-9]*|questions|claims|units|P[1-9][0-9]*)?",
     "read": r"[^:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?",
 }
 TOOL = {

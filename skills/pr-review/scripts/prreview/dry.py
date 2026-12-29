@@ -202,4 +202,4 @@ def verify_pair(run,info,tree,item,spec,proof):
         # Both sides ran and agreed. The claimed difference was looked for and not seen.
         proof["outcome"]=ev.NOT_SEEN
         return ev.UNKNOWN,"指定された入力で差を確認できません。"
-    return "重複照合",text
+    return ev.DUPLICATE,text

@@ -111,6 +111,27 @@ function host() {
 // Executed only inside the isolated guest, with its own DOM façade and event listeners.
 function guest(bridge) {
   const all=[]
+  // Keep a live, element-only view for references retained across React commits.
+  // Both the elements and the collection stay in the guest.
+  const collections=new WeakMap()
+  class HTMLCollection {
+    constructor(){Object.defineProperty(this,"length",{value:0,writable:true})}
+    item(index){return this[index>>>0]??null}
+    namedItem(name){
+      name=String(name)
+      if(name)for(const el of this)if(el.getAttribute("id")===name||el.getAttribute("name")===name)return el
+      return null
+    }
+    [Symbol.iterator](){return Array.prototype.values.call(this)}
+  }
+  function refreshChildren(parent){
+    const list=collections.get(parent)?.list
+    if(!list)return
+    let i=0
+    for(const node of parent.childNodes)if(node.nodeType===1)list[i++]=node
+    for(let j=i;j<list.length;j++)delete list[j]
+    list.length=i
+  }
   class Node {
     constructor(id, type, name) {
       this.nodeType=type;this.nodeName=name;this._id=id;all[id]=this
@@ -124,23 +145,27 @@ function guest(bridge) {
     contains(child){for(let n=child;n;n=n.parentNode)if(n===this)return true;return false}
     appendChild(child){return this.insertBefore(child,null)}
     insertBefore(child,next){
+      if(child===next&&child.parentNode===this)return child
       if(child.parentNode)child.parentNode.removeChild(child)
       bridge("insert",[this._id,child._id,next?next._id:null])
       child.parentNode=this
       this.childNodes.splice(next?this.childNodes.indexOf(next):this.childNodes.length,0,child)
+      refreshChildren(this)
       this._content=""
       return child
     }
     removeChild(child){
       bridge("remove",[this._id,child._id])
       this.childNodes.splice(this.childNodes.indexOf(child),1);child.parentNode=null
+      refreshChildren(this)
       return child
     }
     get textContent(){return this.childNodes.length?this.childNodes.map(n=>n.textContent).join(""):this._content||""}
     set textContent(v){
       this._content=String(v??"")
       for(const c of this.childNodes)c.parentNode=null
-      this.childNodes=[]
+      this.childNodes.length=0
+      refreshChildren(this)
       bridge("content",[this._id,this._content])
     }
     get nodeValue(){return this.textContent}
@@ -149,6 +174,20 @@ function guest(bridge) {
     removeEventListener(type,fn){this.handlers=this.handlers.filter(x=>x.type!==type||x.fn!==fn)}
   }
   class Element extends Node {
+    get children(){
+      if(!collections.has(this)){
+        const list=new HTMLCollection()
+        const view=new Proxy(list,{
+          set:()=>false,defineProperty:()=>false,deleteProperty:()=>false,preventExtensions:()=>false,
+        })
+        collections.set(this,{list,view})
+        refreshChildren(this)
+      }
+      return collections.get(this).view
+    }
+    get childElementCount(){return this.children.length}
+    get firstElementChild(){return this.children.item(0)}
+    get lastElementChild(){return this.children.item(this.children.length-1)}
     constructor(tag,id){
       super(id??bridge("element",tag),1,tag.toUpperCase())
       this.tagName=this.nodeName;this.namespaceURI="http://www.w3.org/1999/xhtml"
@@ -203,7 +242,7 @@ function guest(bridge) {
   Object.assign(document,{oninput:null,documentElement:html, body,activeElement:body,defaultView:globalThis,
     createElement:tag=>new Element(tag),createTextNode:v=>{const t=new Node(bridge("text",String(v)),3,"#text");t._content=String(v);return t},
     createElementNS:(ns,tag)=>{const el=new Element(tag);el.namespaceURI=ns;return el}})
-  Object.assign(globalThis,{document,Node,Element,HTMLElement:Element,HTMLIFrameElement:class extends Element{}})
+  Object.assign(globalThis,{document,Node,Element,HTMLCollection,HTMLElement:Element,HTMLIFrameElement:class extends Element{}})
   return {root, dispatch({kind,path,value}){
     const target=all[path[0]]
     if(kind==="input")target._value=value
