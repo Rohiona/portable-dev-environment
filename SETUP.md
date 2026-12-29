@@ -33,10 +33,10 @@
 | `memory` | スキル | セッションをまたいで記録し、意味の近さで探す（SQLite + ChromaDB） | `uv`、`python3` | なし |
 | `pr-adr-comments` | スキル | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `gh` | なし |
 | `readme-scope` | スキル | README に何を書き、何を書かないかを決める | なし | 言い回しを整えるところは `tsutaeru` に任せる |
-| `tsutaeru` | スキル | 日本語の文章を、伝わる順に組み立ててから、意味を変えずに自然な言い回しへ整える | なし | CLAUDE.md の「返答の書き方」の節から呼ばれる |
+| `tsutaeru` | スキル | 日本語の文章を、伝わる順に組み立ててから、意味を変えずに自然な言い回しへ整える | なし | CLAUDE.md の「返答の書き方」の節と、hook の `japanese-reply-reminder.py` から、返答のたびに呼ばれる |
 | `worktree` | スキル | git のワークツリーの置き場所（`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>`）と、作り方・片付け方を決める | `python3`（一覧を出すスクリプト） | hook の `check-worktree-path.py` と対。スキルだけだと、置き場所を読み落としたときに止まらない |
 | `graphviz-diagram-drawer` | スキル | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `dot`、Noto Sans CJK JP（なくてもよい） | なし |
-| `japanese-reply-reminder.py` | hook | 送信のたびに「日本語で、結論から、短く、主語を書いて返答する」という指示を足す | `python3` | CLAUDE.md の「返答の書き方」の節と対。hook は念押しだけなので、節がないと返答は短くならない |
+| `japanese-reply-reminder.py` | hook | 送信のたびに「日本語で、結論から、短く、主語を書き、次の判断に必要な情報だけで返答する」という指示を足す。スキルの `tsutaeru` が入っていれば、返答を出す前にその手順で文章を整える指示も足す | `python3` | CLAUDE.md の「返答の書き方」の節と対。hook は念押しだけなので、節がないと返答は短くならない |
 | `block-env-read.py` | hook | `.env` の中身を出す操作を止める。`rg` の `--hidden`・`--no-ignore`・`-g '*'` のように、`.env` まで検索の対象に入る指定も止める。うっかりを防ぐもので、自作のスクリプトの中で `.env` を読むことまでは防げない | `python3` | CLAUDE.md の「文字列の検索は rg を使う」の節と対 |
 | `check-worktree-path.py` | hook | `git worktree add` / `move` の作り先が決まりと違えば、正しいパスを示して止める | `python3` | スキルの `worktree` と対 |
 | 返答の書き方 | CLAUDE.md の節 | 返答を短くする決まりの本体。結論を先に書く、聞かれていない補足を書かない、専門用語を言い換える、など | なし | hook の `japanese-reply-reminder.py` とスキルの `tsutaeru` |
@@ -134,10 +134,10 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 4. 主語を必ず書く（「ボタンが消える」ではなく「設定画面の保存ボタンが表示されなくなる」）。
 5. 専門用語はなるべく使わない。使うときは一言で言い換える。
 
-詳しい説明を求められたときだけ、`tsutaeru` スキル（`~/.claude/skills/tsutaeru/SKILL.md`）の手順で組み立てる。
+返答を出す前に、毎回 `tsutaeru` スキル（`~/.claude/skills/tsutaeru/SKILL.md`）の手順で文章を整える（組み立てる→短くする→読み直す→言い回しを整える）。整えた過程は返答に書かない。詳しい説明を求められたときは、5行の目安を外して、同じ手順で組み立てる。
 ````
 
-`tsutaeru` を入れないときは、最後の 1 文を外す。
+`tsutaeru` を入れないときは、最後の段落を外す。
 
 「文字列の検索は rg を使う」：
 

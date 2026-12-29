@@ -18,7 +18,7 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 | `skills/worktree` | git のワークツリーの置き場所（`~/Projects/.worktrees/<リポジトリ名>/<ブランチ名>`）と、作り方・片付け方 | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `hooks/block-env-read.py` | `.env` の中身を出す操作（Read、`cat`・`rg` など）を止める hook。`.env.example` や、中身を出さない操作は通す | `~/.claude/hooks/` |
 | `hooks/check-worktree-path.py` | `git worktree add` / `move` の作り先が worktree スキルの決まりと違えば、正しいパスを示して止める hook | `~/.claude/hooks/` |
-| `hooks/japanese-reply-reminder.py` | 送信のたびに「日本語で、結論から、短く、主語を書いて返答する」という指示を足す hook | `~/.claude/hooks/` |
+| `hooks/japanese-reply-reminder.py` | 送信のたびに「日本語で、結論から、短く、主語を書き、次の判断に必要な情報だけで返答する」という指示を足す hook。`skills/tsutaeru` が入っていれば、返答を出す前にその手順で文章を整える指示も足す | `~/.claude/hooks/` |
 | `local-tools/shell/*.zsh` | zsh の設定（シェルの基本・git の短縮・プロンプト・peco）。まとまりごとに選んで `~/.zshrc` から読み込む | `~/.zshrc` から `source` |
 | `local-tools/zed/` | Zed の設定（settings・keymap・tasks、HTML プレビュー、AI 用のコピー） | `~/.config/zed` をフォルダごとリンク |
 
