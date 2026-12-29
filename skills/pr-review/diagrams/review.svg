@@ -1,5 +1,5 @@
-<svg role="img" aria-label="機械が調べる場所を示し、AI が影響を読み、機械が根拠を確かめ、人が対応を選ぶ" width="677pt" height="122pt"
- viewBox="0.00 0.00 677.00 122.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<svg role="img" aria-label="機械が変更をたどり、AI が実害を調べ、機械が根拠を確かめて全件を照合し、人が必要な項目を確認する" width="844pt" height="122pt"
+ viewBox="0.00 0.00 844.00 122.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <g id="review-graph0" class="graph" transform="scale(1 1) rotate(0) translate(18 104.48)">
 <title>review</title>
 <!-- brief -->
@@ -38,19 +38,33 @@
 <path fill="none" stroke="#647a8e" d="M307.78,-43.24C313.15,-43.24 319.34,-43.24 325.25,-43.24"/>
 <polygon fill="#647a8e" stroke="#647a8e" points="325.06,-45.69 332.06,-43.24 325.06,-40.79 325.06,-45.69"/>
 </g>
-<!-- answer -->
+<!-- result -->
 <g id="review-node4" class="node">
-<title>answer</title>
-<path fill="#e0f2f0" stroke="#38998f" stroke-width="1.25" d="M629.4,-86.48C629.4,-86.48 513,-86.48 513,-86.48 507,-86.48 501,-80.48 501,-74.48 501,-74.48 501,-12 501,-12 501,-6 507,0 513,0 513,0 629.4,0 629.4,0 635.4,0 641.4,-6 641.4,-12 641.4,-12 641.4,-74.48 641.4,-74.48 641.4,-80.48 635.4,-86.48 629.4,-86.48"/>
-<text xml:space="preserve" text-anchor="start" x="553.95" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">04　人</text>
-<text xml:space="preserve" text-anchor="start" x="532.95" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">対応を決める</text>
-<text xml:space="preserve" text-anchor="start" x="538.95" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">next / answer</text>
+<title>result</title>
+<path fill="#f3f7fb" stroke="#c8d6e3" stroke-width="1.25" d="M629.4,-86.48C629.4,-86.48 513,-86.48 513,-86.48 507,-86.48 501,-80.48 501,-74.48 501,-74.48 501,-12 501,-12 501,-6 507,0 513,0 513,0 629.4,0 629.4,0 635.4,0 641.4,-6 641.4,-12 641.4,-12 641.4,-74.48 641.4,-74.48 641.4,-80.48 635.4,-86.48 629.4,-86.48"/>
+<text xml:space="preserve" text-anchor="start" x="548.33" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">04　機械</text>
+<text xml:space="preserve" text-anchor="start" x="526.58" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">一覧を検算する</text>
+<text xml:space="preserve" text-anchor="start" x="542.33" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">list / resume</text>
 </g>
-<!-- probe&#45;&gt;answer -->
+<!-- probe&#45;&gt;result -->
 <g id="review-edge3" class="edge">
-<title>probe&#45;&gt;answer</title>
+<title>probe&#45;&gt;result</title>
 <path fill="none" stroke="#647a8e" d="M474.78,-43.24C480.15,-43.24 486.34,-43.24 492.25,-43.24"/>
 <polygon fill="#647a8e" stroke="#647a8e" points="492.06,-45.69 499.06,-43.24 492.06,-40.79 492.06,-45.69"/>
+</g>
+<!-- inspect -->
+<g id="review-node5" class="node">
+<title>inspect</title>
+<path fill="#e0f2f0" stroke="#38998f" stroke-width="1.25" d="M796.4,-86.48C796.4,-86.48 680,-86.48 680,-86.48 674,-86.48 668,-80.48 668,-74.48 668,-74.48 668,-12 668,-12 668,-6 674,0 680,0 680,0 796.4,0 796.4,0 802.4,0 808.4,-6 808.4,-12 808.4,-12 808.4,-74.48 808.4,-74.48 808.4,-80.48 802.4,-86.48 796.4,-86.48"/>
+<text xml:space="preserve" text-anchor="start" x="698.45" y="-61.33" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">05　人（任意）</text>
+<text xml:space="preserve" text-anchor="start" x="693.58" y="-38.98" font-family="Noto Sans CJK JP" font-weight="bold" font-size="13.00" fill="#19334d">詳しく確かめる</text>
+<text xml:space="preserve" text-anchor="start" x="721.33" y="-19.08" font-family="Noto Sans CJK JP" font-size="11.00" fill="#19334d">inspect</text>
+</g>
+<!-- result&#45;&gt;inspect -->
+<g id="review-edge4" class="edge">
+<title>result&#45;&gt;inspect</title>
+<path fill="none" stroke="#647a8e" d="M641.78,-43.24C647.15,-43.24 653.34,-43.24 659.25,-43.24"/>
+<polygon fill="#647a8e" stroke="#647a8e" points="659.06,-45.69 666.06,-43.24 659.06,-40.79 659.06,-45.69"/>
 </g>
 </g>
 </svg>

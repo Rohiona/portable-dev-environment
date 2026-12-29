@@ -28,6 +28,26 @@ function renderWithMocks(mocks, source, ...scenarios) {
   })
 }
 
+// Re-rendering with the same callback marker must not change its identity,
+// and later mutation must not rewrite a previously observed argument.
+const marker = { $callback: "write" }
+const press = { op: "click", selector: "button" }
+const [changes, fresh] = render(`import {useRef} from "react"
+export default function Draft({actions, title}) {
+  const first = useRef(actions.save)
+  return <button onClick={()=>{
+    const value = {title}
+    actions.save(value, first.current === actions.save)
+    value.title = "later"
+  }}>Save</button>
+}`, {
+  props: {actions: {save: marker}, title: "first"},
+  steps: [press, {op: "render", props: {actions: {save: marker}, title: "next"}}, press],
+}, { props: {actions: {save: marker}, title: "new scene"}, steps: [] })
+assert.deepEqual(changes[1].callbacks.write, [[{title:"first"}, true]])
+assert.deepEqual(changes.at(-1).callbacks.write, [[{title:"first"}, true],[{title:"next"}, true]])
+assert.deepEqual(fresh[0].callbacks.write, [])
+
 // The input event must reach React's change plugin, then a second event must
 // see the newly rendered handler, not one closed over the previous value.
 const [form] = render(`import React, { useState } from "react"

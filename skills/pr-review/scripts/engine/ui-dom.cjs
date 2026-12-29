@@ -68,17 +68,38 @@ function host() {
     return exclude.has(node) || node.hidden || node.tagName==="SCRIPT" ||
       node.style.display==="none" || node.style.visibility==="hidden"
   }
+  // Only copy bounded metadata. A selection never opens a file or allocates its size.
+  function selection(el,step) {
+    if(el.tagName!=="INPUT" || el.type!=="file")throw Error("expected file input")
+    const {files}=step
+    if(Object.keys(step).some(k=>!["op","selector","files"].includes(k)) ||
+       !Array.isArray(files) || !files.length || files.length>8)throw Error("invalid file selection")
+    if(files.length>1 && !el.multiple)throw Error("multiple files not allowed")
+    return files.map(file=>{
+      if(!file || typeof file!=="object" || Array.isArray(file) ||
+         Object.keys(file).some(k=>!["name","type","size","lastModified"].includes(k)))
+        throw Error("invalid file metadata")
+      const {name,type="",size=0,lastModified=0}=file
+      if(typeof name!=="string" || name==="." || name===".." ||
+         !/^[^\\/:\x00-\x1f\x7f-\x9f]{1,128}$/u.test(name) ||
+         typeof type!=="string" || type.length>100 || /[^\x20-\x7e]/.test(type) ||
+         !Number.isSafeInteger(size) || size<0 || !Number.isSafeInteger(lastModified) || lastModified<0)
+        throw Error("invalid file metadata")
+      return {name,type,size,lastModified}
+    })
+  }
   function dispatch(step,hidden) {
     const matches=select(step.selector)
     if(matches.length!==1) throw Error("selector must match exactly once")
     const el=matches[0]
     const exclude=new Set(hidden?select(hidden):[])
     for(let p=el;p;p=p.parentElement)if(concealed(p,exclude)||p.disabled)throw Error("inactive target")
-    if(el.tagName==="INPUT" && !["text","search","tel","url","email"].includes(el.type))
+    const files=step.op==="files"?selection(el,step):null
+    if(!files && el.tagName==="INPUT" && !["text","search","tel","url","email"].includes(el.type))
       throw Error("unsupported input")
     if(el.closest("a[href],form button[type=submit],form button:not([type])"))throw Error("unsupported default action")
     if(!ids.has(el)) throw Error("untracked element")
-    const kind=step.op==="input"?"input":"click"
+    const kind=files?"change":step.op==="input"?"input":"click"
     if(kind==="input"){
       if(!["INPUT","TEXTAREA"].includes(el.tagName) || typeof step.value!=="string") throw Error("invalid input")
       el.value=text(step.value)
@@ -92,7 +113,7 @@ function host() {
     doc.addEventListener(kind,route,{capture:true,once:true})
     el.dispatchEvent(new ctor(kind,{bubbles:true,cancelable:true}))
     if(path[0]!==ids.get(el))throw Error("event did not reach target")
-    return {kind,path,value:el.value??null}
+    return files?{kind,path,files}:{kind,path,value:el.value??null}
   }
   function snapshot(hidden) {
     const exclude=new Set(hidden?select(hidden):[])
@@ -111,6 +132,16 @@ function host() {
 // Executed only inside the isolated guest, with its own DOM façade and event listeners.
 function guest(bridge) {
   const all=[]
+  const selections=new WeakMap()
+  class FileList {
+    constructor(files=[]){
+      Object.defineProperty(this,"length",{value:files.length})
+      for(const [index,file] of files.entries())this[index]=Object.freeze(file)
+      Object.freeze(this)
+    }
+    item(index){return this[index>>>0]??null}
+    [Symbol.iterator](){return Array.prototype.values.call(this)}
+  }
   // Keep a live, element-only view for references retained across React commits.
   // Both the elements and the collection stay in the guest.
   const collections=new WeakMap()
@@ -215,8 +246,16 @@ function guest(bridge) {
         Object.defineProperty(this.style,key,{get:()=>value,set:v=>{value=String(v);bridge("display",[this._id,key,value])}})
       }
     }
-    get type(){return this.attrs.type??(this.tagName==="INPUT"?"text":"")}
+    get type(){return this.tagName==="INPUT"?(this.attrs.type??"text").toLowerCase():this.attrs.type??""}
     set type(v){this.setAttribute("type",v)}
+    get multiple(){return this.hasAttribute("multiple")}
+    set multiple(v){if(v)this.setAttribute("multiple","");else this.removeAttribute("multiple")}
+    get files(){
+      if(this.tagName!=="INPUT")return undefined
+      if(this.type!=="file")return null
+      if(!selections.has(this))selections.set(this,new FileList())
+      return selections.get(this)
+    }
     getAttribute(name){return this.attrs[name]??null}
     hasAttribute(name){return Object.hasOwn(this.attrs,name)}
     setAttribute(name,v){this.attrs[name]=String(v);bridge("set",[this._id,name,String(v)])}
@@ -233,7 +272,12 @@ function guest(bridge) {
   for(const key of ["value","checked","disabled","selected"]) Object.defineProperty(Element.prototype,key,{
     configurable:true,
     get(){return this["_"+key]??(key==="value"?"":false)},
-    set(v){const value=key==="value"?String(v):!!v;this["_"+key]=value;bridge("prop",[this._id,key,value])}
+    set(v){
+      const value=key==="value"?String(v):!!v
+      if(key==="value" && value==="")selections.delete(this)
+      this["_"+key]=value
+      bridge("prop",[this._id,key,value])
+    }
   })
   const document=new Node(0,9,"#document")
   const html=new Element("html",1), body=new Element("body",2), root=new Element("div",3)
@@ -242,10 +286,14 @@ function guest(bridge) {
   Object.assign(document,{oninput:null,documentElement:html, body,activeElement:body,defaultView:globalThis,
     createElement:tag=>new Element(tag),createTextNode:v=>{const t=new Node(bridge("text",String(v)),3,"#text");t._content=String(v);return t},
     createElementNS:(ns,tag)=>{const el=new Element(tag);el.namespaceURI=ns;return el}})
-  Object.assign(globalThis,{document,Node,Element,HTMLCollection,HTMLElement:Element,HTMLIFrameElement:class extends Element{}})
-  return {root, dispatch({kind,path,value}){
+  Object.assign(globalThis,{document,Node,Element,HTMLCollection,FileList,HTMLElement:Element,HTMLIFrameElement:class extends Element{}})
+  return {root, dispatch({kind,path,value,files}){
     const target=all[path[0]]
     if(kind==="input")target._value=value
+    if(kind==="change"){
+      selections.set(target,new FileList(files))
+      target._value="C:\\fakepath\\"+files[0].name
+    }
     let stopped=false
     const event={type:kind,target,srcElement:target,bubbles:true,cancelable:true,button:0,
       preventDefault(){this.defaultPrevented=true},stopPropagation(){stopped=true}}

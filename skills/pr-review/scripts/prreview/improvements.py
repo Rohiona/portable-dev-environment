@@ -32,6 +32,8 @@ def snapshot(item, row):
         stage, todo = "本人が保留", "保留の理由と前回の検証条件を確認する"
     elif row["event"] == "reopen":
         stage, todo = "再調査", "再調査の理由に合わせて入力と対照を見直す"
+    elif "jest" in plan and row.get("proof", {}).get("jest", {}).get("red") and not plan.get("basis"):
+        stage, todo = evidence.UNDECIDED, "失敗した条件の期待値を仕様書・契約・既存テストと照合する"
     elif reason.startswith(evidence.NOT_SEEN):
         stage, todo = evidence.NOT_SEEN, "発生条件、入力経路、観測のタイミングを照合する"
     elif reason.startswith(evidence.CONTRARY):

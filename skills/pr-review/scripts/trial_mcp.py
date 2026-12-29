@@ -21,9 +21,9 @@ OPTIONS = {
 }
 ITEM = r"chat-[1-9][0-9]*"
 ACTIONS = {
-    "manual": "verification|screen|structure|submit",
+    "manual": "verification|screen|structure|submit|regression",
     "brief": "", "batch": "", "format": "", "status": "", "submit": "", "finish": "",
-    "ui-preview": "", "probe": ITEM, "evidence": f"({ITEM})?", "compare-dry": r"D[1-9][0-9]*",
+    "ui-preview": "", "probe": ITEM, "tests": ITEM, "evidence": f"({ITEM})?", "compare-dry": r"D[1-9][0-9]*",
     "related": r"(P[1-9][0-9]*)?", "budget": r"(start|status|end)?",
     "inspect": rf"{ITEM}|(?:T|問い)[1-9][0-9]*", "amend": rf"{ITEM}|(?:T|問い)[1-9][0-9]*",
     "context": r"(overview|guide|inventory|builds|ci|architecture|dry|slices|S[1-9][0-9]*|questions|claims|units|P[1-9][0-9]*)?",
@@ -32,7 +32,7 @@ ACTIONS = {
 TOOL = {
     "name": "review",
     "description": "準備済みの1回だけを扱う。args はレビュー ID の後の引数。JSON の入力は payload に渡す。"
-                   "manual の引数は verification、screen、structure、submit のいずれか1つ。"
+                   "manual の引数は verification、regression、screen、structure、submit のいずれか1つ。"
                    "予算の操作は start、status、end のみ。続行確認が出たら作業を止める。",
     "inputSchema": {
         "type": "object", "required": ["action"], "additionalProperties": False,

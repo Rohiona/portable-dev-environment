@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from . import __version__, improvements, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
+from . import __version__, results, improvements, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
 from .core import (
     ROOT,
     RUNS,
@@ -67,6 +67,9 @@ def parser():
         q.add_argument("run", metavar="REVIEW")
         return q
 
+    q = command("libraries", "変更前後の外部ライブラリの設定と出力を手元の型宣言から調査")
+    q.add_argument("--repo", required=True, help="依存を導入済みの対象リポジトリ")
+    q.add_argument("--json", action="store_true")
     for name, help_text in (
         ("brief", "概要・規約・確認点・全差分・書式を順にまとめて表示"),
         ("focus", "共通の資料または P1 等の分担分を表示"),
@@ -125,8 +128,10 @@ def parser():
     q.add_argument("pair", help="context ID dry の D番号")
     q = command("ui-preview", "模擬画面で操作を試す。JSONを標準入力で指定")
     q.add_argument("--full", action="store_true", help="各操作での状態も表示")
+    command("tests", "指摘に関係する既存テストの候補と経路を表示").add_argument("item")
     q = command("probe", "固定した方法で問題条件と対照を再実行。台本のJSONは標準入力")
     q.add_argument("item")
+    q.add_argument("--jest-repo", metavar="DIR", help="内容を確認した信頼済みのテストを、指定したリポジトリのローカル依存で実行")
     q.add_argument("--replay", action="store_true", help="保存した台本を再使用")
     q = command("reopen", "本人の指示で反証済みの指摘を再調査へ戻す")
     q.add_argument("item")
@@ -135,11 +140,12 @@ def parser():
     q.add_argument("item")
     q.add_argument("--reason", required=True)
     command("status", "抜けがないか確認")
-    command("resume", "中断したところから表示を再開")
+    for k in ("list", "resume"):
+        q = command(k, "指摘・候補外・重複・機械の問いを全件照合して一覧表示")
+        q.add_argument("--json", action="store_true", help="照合済みの一覧をJSONで返す")
     q = command("amend", "新しい事実で1件だけ訂正、または対象外の題を復帰。標準入力のJSONを使用")
     q.add_argument("item")
     q.add_argument("--reason", required=True)
-    command("list", "判断・未回答・未確認・対象外を一覧")
     command("stats", "時間・回答経路を集計")
     command("intro", "今回の変更と前提")
     q = command("next", "次の未回答を、経緯・影響・修正の手間と一緒に1件表示")
@@ -152,7 +158,8 @@ def parser():
         command(k, h).add_argument("item")
     actions = [*ui.ACTIONS, *board.ACT]
     for k, h in (
-        ("answer", "明示された表示番号にだけ回答を記録"),
+        ("choose", "本人が指定した確認済みの指摘IDだけに判断を記録"),
+        ("answer", "旧形式の表示番号への回答を記録"),
         ("change", "指摘IDを指定して変更"),
     ):
         q = command(k, h)
@@ -265,6 +272,10 @@ def _dispatch(args):
     if c == "demo":
         return ui.status(prepare.demo())
     run = run_dir(args.run)
+    if c == "libraries":
+        from . import libraries
+        data = libraries.collect(run, project_folder(args.repo))
+        return json_text(data).rstrip() if args.json else libraries.format_report(data)
     if c == "brief":
         return bundle.brief(run, args.page, args.budget)
     if c == "focus":
@@ -287,6 +298,8 @@ def _dispatch(args):
     if c == "read":
         return "\n\n".join(f"{r}\n{prepare.read_range(run, r)}" for r in args.refs)
     with lock(run / "review/.lock"):
+        if (run / "done.json").exists() and c not in ("list", "resume", "status", "choose"):
+            intake.verify_receipt(run)
         if c == "ui-preview":
             from .screen import preview
             return usage.plan(run, c, lambda spec: preview(run, spec, args.full))
@@ -305,14 +318,17 @@ def _dispatch(args):
         if c == "finish":
             intake.finish(run)
             return ui.status(run)
+        if c == "tests":
+            from . import test_targets
+            return test_targets.render(run, validated_board(run), args.item)
         if c == "evidence":
             return evidence.report(run, validated_board(run), args.item)
         if c == "probe":
             b = validated_board(run)
             if args.replay:
-                return evidence.record(run, b, args.item, replay=True)
+                return evidence.record(run, b, args.item, replay=True, jest_repo=args.jest_repo)
             return usage.plan(
-                run, c, lambda spec: evidence.record(run, b, args.item, spec),
+                run, c, lambda spec: evidence.record(run, b, args.item, spec, jest_repo=args.jest_repo),
                 item=b["X"].get(args.item),
             )
         if c == "reopen":
@@ -323,12 +339,16 @@ def _dispatch(args):
             return evidence.record(run, validated_board(run), args.item, defer=args.reason)
         if c == "amend":
             return intake.amend(run, args.item, args.reason, intake.read_json())
-        if c == "resume":
-            return ui.resume(run)
+        if c in ("list", "resume"):
+            if c == "resume" and not args.json and not (run / "done.json").exists():
+                return ui.status(run)
+            data = results.build(run)
+            args.missing = data["missing"]
+            return json_text(data).rstrip() if args.json else results.render(data)
         if c == "intro":
             return board.intro(validated_board(run))
-        if c == "list":
-            return ui.summary(run)
+        if c == "choose":
+            return ui.choose_item(run, args.target, args.action, args.words)
         if c == "next":
             return ui.present(run, args.item)
         if c == "more":
@@ -371,6 +391,9 @@ def main():
     try:
         require(not RUNS.is_relative_to(ROOT.parent), "保存先にはスキルの外のディレクトリを指定してください。")
         print(dispatch(args))
+        if getattr(args, "missing", []):
+            print("処理結果なし（検証前）　" + "、".join(args.missing), file=sys.stderr)
+            return 2
         return 0
     except (
         Problem,

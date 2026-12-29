@@ -27,8 +27,8 @@ function validateMock(name, def, budget, depth=0) {
     for(const [key,child] of children)validateMock(key,child,budget,depth+1)
   }else if(def.kind==="prop"){
     check(Object.keys(def).length===2 && safeName(def.key),"invalid mock prop")
-  }else if(def.kind==="identity"){
-    check(Object.keys(def).length===1,"invalid mock identity")
+  }else if(def.kind==="identity" || def.kind==="deferred"){
+    check(Object.keys(def).length===1,"invalid mock options")
   }else{
     check(leafKinds.has(def.kind) && Object.keys(def).every(k=>["kind","value","when","otherwise"].includes(k)),
       "invalid mock kind")
@@ -180,6 +180,7 @@ function bootstrap(send, browser, dom, config) {
         return args[0][def.key]
       }
       if(def.kind==="request")return web.request(args[0],args[1],"json")
+      if(def.kind==="deferred")return web.defer(mod,name)
       if(def.kind==="throw")throw Error("simulated failure")
       if(def.kind==="stringify")return stringify(args[0])
       if(Object.hasOwn(def,"when") && stringify(args[0])!==stringify(def.when))return def.otherwise??null
@@ -189,26 +190,60 @@ function bootstrap(send, browser, dom, config) {
   globalThis.__uiMake=encoded=>make(...parse(encoded))
   let root, functions
   const h=(...args)=>React.createElement(...args)
+  // Record only explicitly tagged props, inside the guest. Keep the function
+  // stable across renders, and the arguments as they were at call time.
+  const callbacks=Object.create(null), recorders=new Map()
+  let recorded=0, units=0, invalidRecording=false
+  function recorder(id){
+    if(typeof id!=="string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id) ||
+        ["constructor","prototype"].includes(id))throw Error("invalid callback name")
+    if(!recorders.has(id)){
+      if(recorders.size>=32)throw Error("too many callbacks")
+      const rows=callbacks[id]=[]
+      recorders.set(id,(...args)=>{
+        try{
+          const encoded=stringify(args,(_,v)=>{
+            if(["function","symbol","undefined","bigint"].includes(typeof v) ||
+                (typeof v==="number" && !Number.isFinite(v)))throw Error("non-JSON callback argument")
+            return v
+          })
+          if(++recorded>256 || (units+=encoded.length)>32768)throw Error("callback record limit")
+          rows.push(parse(encoded))
+        }catch(e){
+          invalidRecording=true
+          throw e
+        }
+      })
+    }
+    return recorders.get(id)
+  }
   const constants=new WeakMap()
-  function expand(obj){
+  function expand(obj,props=false){
     if(obj && typeof obj==="object"){
       if(constants.has(obj))return constants.get(obj)
-      if(!stringify(obj).includes('"$location"')){
+      const encoded=stringify(obj)
+      if(!encoded.includes('"$location"') && !(props && encoded.includes('"$callback"'))){
         constants.set(obj,obj)
         return obj
+      }
+      if(props && Object.hasOwn(obj,"$callback")){
+        if(Object.keys(obj).length!==1)throw Error("invalid callback marker")
+        return recorder(obj.$callback)
       }
       if(Object.keys(obj).length===1 && obj.$location) {
         if(!["pathname","search","href","hash"].includes(obj.$location))throw Error()
         return location[obj.$location]
       }
-      if(Array.isArray(obj))return obj.map(expand)
-      return Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,expand(v)]))
+      const result=Array.isArray(obj)?obj.map(v=>expand(v,props)):
+        Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,expand(v,props)]))
+      if(!encoded.includes('"$location"'))constants.set(obj,result)
+      return result
     }
     return obj
   }
   const redraw=()=>{
     const records=rest.instances || [rest.props||{}]
-    const components=records.map((props,i)=>h(functions[0],{...expand(props),key:(rest.remountOnPath?location.pathname:"")+"#"+i}))
+    const components=records.map((props,i)=>h(functions[0],{...expand(props,true),key:(rest.remountOnPath?location.pathname:"")+"#"+i}))
     const buttons=config.handlers.map((s,i)=>h("button",{key:"control"+i,id:s.id,
       onClick:()=>functions[i+1](...expand(s.args||[]))},s.label||""))
     root.render(h(React.Fragment,null,...components,...buttons))
@@ -228,7 +263,7 @@ function bootstrap(send, browser, dom, config) {
       const action=parse(encoded)
       ReactDOM.flushSync(()=>{
         switch(action.op){
-          case "click":case "input":view.dispatch(action.event);break
+          case "click":case "input":case "files":view.dispatch(action.event);break
           case "navigate":{
             let url=action.url
             if(action.reader!==undefined){
@@ -246,6 +281,9 @@ function bootstrap(send, browser, dom, config) {
           case "resolve":case "reject":
             if(!web.settle(action.index,action.op==="resolve",action.value,action.status))throw Error("missing request")
             break
+          case "resolveMock":case "rejectMock":
+            if(!web.settleMock(action.index,action.op==="resolveMock",action.value))throw Error("missing deferred mock")
+            break
           case "position":web.position(action.value);break
           case "render":if(action.props)rest.props=action.props;break
           default:throw Error("unknown step")
@@ -255,7 +293,8 @@ function bootstrap(send, browser, dom, config) {
     redraw(){ReactDOM.flushSync(redraw)},
     snapshot(){
       const readings=config.readers.map((s,i)=>functions[i+1+config.handlers.length](...expand(s.args||[])))
-      return stringify({...web.snapshot(),logs,calls,readings})
+      if(invalidRecording)throw Error("callback arguments could not be recorded")
+      return stringify({...web.snapshot(),logs,calls,readings,callbacks})
     },
     close(){ReactDOM.flushSync(()=>root.unmount());return stringify(logs)}
   }
@@ -350,7 +389,7 @@ function scene(qjs,input,linked,scenario,runtime) {
         if(step){
           frameNo++
           const action={...step}
-          if(["click","input"].includes(step.op)){
+          if(["click","input","files"].includes(step.op)){
             try {action.event=ui.dispatch(step,scenario.hidden)}
             catch(e){check(false,"missing or invalid event target",{target:{selector:clip(step.selector,160),reason:clip(e?.message??"",120)}})}
           }

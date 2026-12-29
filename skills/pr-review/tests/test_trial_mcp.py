@@ -70,7 +70,7 @@ class TrialMCP(unittest.TestCase):
 
     def test_manual_is_limited_to_review_references(self):
         with patch.object(mcp.subprocess, "run") as child:
-            for topic in ("verification", "screen", "structure", "submit"):
+            for topic in ("verification", "screen", "structure", "submit", "regression"):
                 answer = mcp.reply(self.run,call("manual",[topic]))
                 doc = ROOT.parent / "references" / (topic+".md")
                 self.assertEqual(answer["content"][0]["text"],doc.read_text())
@@ -81,6 +81,8 @@ class TrialMCP(unittest.TestCase):
 
     def test_unavailable_actions_and_flags_are_not_spawned(self):
         rejected = [
+            call("probe",["chat-1","--jest-repo","."],payload={}),
+            call("tests",["chat-1","--jest-repo","."]),
             call("start"),call("history"),call("usage"),call("answer"),call("resume"),
             call("next"),call("draft"),call("mark"),call("reopen"),call("verify"),
             call("budget",["pause","stop"]),call("budget",["status","--tokens","1"]),

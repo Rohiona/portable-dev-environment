@@ -1,4 +1,4 @@
-# 対話レビューの導入と移行
+# PRレビューの導入と移行
 
 macOS または Linux で Python 3.10 以上、Node.js 20 以上、npm、uv または pip、Git（`--no-lazy-fetch` 対応版）、ripgrep を用意する。GitHub の PR を読む場合は、閲覧できるアカウントで `gh` にログインする。ローカルの比較と練習に GitHub は不要。
 
@@ -40,7 +40,7 @@ python3 skills/pr-review/scripts/install.py --deps-only
 
 ## 試す
 
-`demo` は架空の指摘を2件作る。表示された ID を使い、`pr-review next ID` で1件を読み、`pr-review compare ID 指摘ID` で関連する候補を確認できる。`pr-review sessions` で一覧、`pr-review resume ID` で前回の表示に戻る。コメントは利用者が選択した分だけ下書きにする。投稿機能はない。
+`demo` は架空の指摘で練習用の回を作る。表示された ID を使い、`pr-review list ID` で全件と検算結果を読み、気になる項目を `pr-review inspect ID 指摘ID` で確認できる。`pr-review sessions` で過去の回を探し、`pr-review resume ID` で確定前の進捗または確定後の一覧に戻る。どちらの表示でも本人の判断は登録されない。投稿機能はない。
 
 ```sh
 pr-review start --repo . --base main --head HEAD --brief
@@ -55,7 +55,7 @@ TypeScript の関連コードは初期資料に収まる範囲で抜粋する。
 
 DRYの候補検出と実行比較はこのスキルの依存だけで使える。登録済みのアーキテクチャ検査を併用する場合は、同じチェックアウトの [architecture-check](../../architecture-check/SKILL.md) と、そこに固定された依存も必要。未導入の場合はそのディレクトリで `npm ci --ignore-scripts --no-audit --no-fund` を実行する。登録設定、Gitフック、保存済みの基準はこの操作では変わらない。
 
-チーム規約に基づくレビュー専用の追加規則は [構造と重複の照合](structure.md) を参照する。解析器を更新しても過去の回答と証拠は元の回に残る。新方式での比較には `start --new` を使う。
+チーム規約に基づくレビュー専用の追加規則は [構造と重複の照合](structure.md) を参照する。解析器を更新しても過去の判断と証拠は元の回に残る。旧版の記録は検証の有無を区別し、候補外の題しかないものには「理由の記録なし」と示す。新方式での比較には `start --new` を使う。
 
 ## この端末だけに置くデータ
 

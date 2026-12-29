@@ -56,7 +56,7 @@ ALLOWED_KEYS = {"about", "checked", "findings", "checks", "omitted"}
 SAME = ("結果が同じ", "目的が違う")
 OCCURS = ("ある", "ない", "不明")
 SHORTS = {"title": 70, "brief": 60, "when": 60, "fix": 60, "decide": 60, "risk": 60, "unsure": 60}
-RETRY_WORK = "この提出の checked と omitted は未登録です。訂正して再提出してください。"
+RETRY_WORK = "この提出の checked は未登録です。正しい omitted は保存しました。不備と checked を再提出してください。"
 
 
 def ref(run, value, side, *, doc=False):
@@ -248,20 +248,16 @@ def traced(run, question, check):
 
 
 def validate_omissions(run, items):
-    """Bare titles are for style/no evidence. Preserve grounded observations separately."""
+    """Require a reason even for preferences. Older stored titles remain readable."""
     for item in items:
-        title = (
-            item if isinstance(item, str) else item.get("title") if isinstance(item, dict) else None
+        require(
+            isinstance(item, dict) and set(item) == {"title", "note", "refs"},
+            "omitted の各件には title、note、refs が必要です。根拠の行がない場合は refs に [] を指定してください。",
         )
+        title = item["title"]
         require(
             isinstance(title, str) and title.strip() and title.isprintable() and len(title) <= 120,
             "omitted の題は空欄にせず120字以内で書いてください。",
-        )
-        if isinstance(item, str):
-            continue
-        require(
-            set(item) == {"title", "note", "refs"},
-            "omitted のメモは title、note、refs を指定してください。",
         )
         note = item["note"]
         require(
@@ -273,24 +269,22 @@ def validate_omissions(run, items):
         )
         refs = item["refs"]
         require(
-            isinstance(refs, list) and refs and all(isinstance(x, str) for x in refs),
-            "omitted のメモには根拠の行が必要です。",
+            isinstance(refs, list) and all(isinstance(x, str) for x in refs),
+            "omitted の refs は根拠の行を並べた配列です。根拠の行がない場合は [] を指定してください。",
         )
         for r in refs:
             ref(run, r, "before" if r.startswith("before/") else "repo", doc=True)
 
 
-def review_notes(questions, checks, findings, omitted, restored):
-    """IDs come from the immutable question order or original title order. Never assign a vote."""
+def review_notes(questions, checks, omitted, restored):
+    """Preserve the original IDs. Linked questions follow the existing finding."""
     result = {}
     for i, q in enumerate(questions, 1):
         key = f"問い{i}"
         e = checks.get(key)
         if not e or e.get("flaws") or key in restored:
             continue
-        if e["result"] == "反例あり" or any(k in findings for k in e["findings"]):
-            continue
-        if e["result"] == "反例なし" and not q.get("focus"):
+        if e["result"] not in ("未確認", "反例なし") or e["findings"]:
             continue
         result[key] = dict(
             title=q["title"], note=e.get("note", ""), fact=q.get("fact", ""), status=e["result"]
@@ -313,6 +307,17 @@ def registered(events):
             require(e["id"] in by_id, "参照先の指摘がありません。")
             result[e["key"]] = by_id[e["id"]]
     return result
+
+
+def _unresolved(attempts):
+    """An unrelated successful submission cannot clear a rejected key or question."""
+    pending = {}
+    for row in attempts:
+        for key in row.get("accepted", []):
+            pending.pop(key, None)
+        pending.update(row.get("rejected", {}))
+    last = attempts[-1]["errors"] if attempts else []
+    return [*last, *(message for message in pending.values() if message not in last)]
 
 
 def current(run):
@@ -366,9 +371,7 @@ def current(run):
             qs.append(key)
     problems = ["不備 " + k for k, v in findings.items() if v.get("flaws")]
     problems += [f"{k}（{v}）" for k, v in pending.items()]
-    last_attempt = lines(run / "attempts.jsonl")
-    if last_attempt and last_attempt[-1]["errors"]:
-        problems.extend(last_attempt[-1]["errors"])
+    problems.extend(_unresolved(lines(run / "attempts.jsonl")))
     reopened = {e["restored"] for e in events if e.get("restored")}
     return dict(
         ready=bool(about and not (left or qs or problems)),
@@ -377,7 +380,7 @@ def current(run):
         pending=problems,
         omitted=omitted,
         restored=sorted(reopened),
-        notes=review_notes(plan["questions"], checks, findings, omitted, reopened),
+        notes=review_notes(plan["questions"], checks, omitted, reopened),
         finding_keys=list(findings),
         about=about,
     )
@@ -408,10 +411,50 @@ def fingerprint(payload):
     return digest(json.dumps(payload, sort_keys=True, allow_nan=False).encode())
 
 
+def _receipt(run):
+    """Bind the entire submission history, including zero counts and superseded rows."""
+    result = {}
+    for name in ("input/plan.json", "review/chat/out.jsonl", "work.jsonl", "attempts.jsonl"):
+        path = run / name
+        require(path.is_file() and not path.is_symlink(), f"提出記録の照合に必要な {name} がありません。")
+        result[name] = digest(path.read_bytes())
+    return result
+
+
+def legacy_format(info):
+    """A review started before 1.15 may already contain title-only omissions."""
+    version = info.get("tool_version")
+    if version is None:
+        return True
+    match = re.match(r"^(\d+)\.(\d+)(?:\.|$)", str(version))
+    return bool(match and tuple(map(int, match.groups())) < (1, 15))
+
+
+def verify_receipt(run):
+    """Return False only for demos and pre-receipt runs. Missing data is never an empty review."""
+    try:
+        info = load(run / "source.json")
+        require(isinstance(info, dict), "対象の記録 source.json の形式が不正です。")
+        if info.get("demo"):
+            return False
+        path = run / "done.json"
+        require(path.is_file() and not path.is_symlink(), "確定記録 done.json がありません。")
+        done = load(path)
+        require(isinstance(done, dict), "確定記録 done.json の形式が不正です。")
+        if "receipt" not in done:
+            require(legacy_format(info), "確定記録 done.json に提出内容の照合情報がありません。")
+            return False
+        require(done["receipt"] == _receipt(run),
+                "提出記録が確定時または訂正時の内容と一致しません。元の記録を確認してください。")
+        return True
+    except (OSError, ValueError) as exc:
+        raise Problem("確定記録または提出記録を読み取れません。元の記録を確認してください。") from exc
+
+
 def submit(run, payload, *, part=None):
     require(
         not (run / "done.json").exists(),
-        "すでに受付を終了しました。回答の変更には change を使ってください。",
+        "すでに受付を終了しました。根拠の訂正には amend を使ってください。",
     )
     require(
         set(payload) <= ALLOWED_KEYS and payload, "未対応の入力です。format で確認してください。"
@@ -433,7 +476,6 @@ def submit(run, payload, *, part=None):
     require(set(checked) <= {x["id"] for x in plan["packets"]}, "指定の差分の束がありません。")
     for k in ("findings", "checks", "omitted"):
         require(isinstance(payload.get(k, []), list), f"{k} は配列です。")
-    omitted = payload.get("omitted", [])
     args = {}
     if "about" in payload:
         a = payload["about"]
@@ -448,11 +490,19 @@ def submit(run, payload, *, part=None):
         )
         args["about"] = a
     # Reject a bad item independently: do not discard other, valid items in its batch.
-    invalid = []
-    try:
-        validate_omissions(run, omitted)
-    except Problem as e:
-        invalid.append(str(e))
+    invalid, rejected, omitted, accepted_titles = [], {}, [], set()
+    for index, item in enumerate(payload.get("omitted", []), 1):
+        try:
+            validate_omissions(run, [item])
+            omitted.append(item)
+            accepted_titles.add("omitted:" + item["title"])
+        except Problem as e:
+            label = f"候補外 {index} 件目"
+            title = item.get("title") if isinstance(item, dict) else item
+            if isinstance(title, str) and title.strip() and title.isprintable() and len(title) <= 120:
+                label += f"（{title}）を同じ題で訂正してください。"
+                rejected["omitted:" + title] = f"{label}　{e}"
+            invalid.append(f"{label}　{e}")
     good = []
     used = set()
     recorded = lines(run / "review/chat/out.jsonl")
@@ -463,28 +513,29 @@ def submit(run, payload, *, part=None):
             key = f["key"]
             require(key not in used, "同じ提出で key が重複しています。")
             if key in previous and f.get("replace"):
-                require(key == previous[key]["key"], "重複した別名では訂正できません。元の key を使ってください。")
-            if key in previous and not f.get("replace"):
-                b = previous[key]["body"]
-                require(
-                    all(b.get(k) == v for k, v in f.items() if k != "key"),
-                    "受理済みの key です。訂正には replace=true、別件には別の key を使ってください。",
-                )
+                original = previous[key]["key"]
+                require(key == original, f"重複した別名では訂正できません。元の key {original} を使ってください。")
             used.add(key)
             good.append(f)
         except Problem as e:
-            invalid.append(f"指摘 {index} 件目　{e}")
+            key = str(item.get("key", "")) if isinstance(item, dict) else ""
+            label = f"指摘 {index} 件目"
+            if ID.fullmatch(key):
+                label += f"（{key}）"
+                retry = previous[key]["key"] if key in previous and item.get("replace") else key
+                rejected[retry] = f"{label}　{e}"
+            invalid.append(f"{label}　{e}")
     if good:
         args["findings"] = good
-    checks = []
+    checks, answered = [], set()
+    questions = {f"問い{i}" for i in range(1, len(plan["questions"]) + 1)}
     for index, check in enumerate(payload.get("checks", []), 1):
+        key = check.get("id") if isinstance(check, dict) else None
         try:
-            require(
-                isinstance(check, dict)
-                and check.get("id") in {f"問い{i + 1}" for i in range(len(plan["questions"]))},
-                "問い番号が無効です。",
-            )
-            require(check.get("result") in WHAT, "不明なら未確認にします。")
+            require(isinstance(key, str) and key in questions, "問い番号が無効です。")
+            require(key not in answered, "同じ提出で問い番号が重複しています。")
+            require(isinstance(check.get("result"), str) and check["result"] in WHAT,
+                    "不明なら未確認にします。")
             keys = parse_key_list(check.get("findings", []))
             require(set(keys) <= used | set(previous), "関連する指摘の key がありません。")
             require(
@@ -531,35 +582,39 @@ def submit(run, payload, *, part=None):
                 else:
                     check = {**check, "note": str(check.get("note", "")) + "　" + "、".join(proof)}
             checks.append(check)
+            answered.add(key)
         except Problem as e:
-            invalid.append(f"確認 {index} 件目　{e}")
+            label = f"確認 {index} 件目"
+            if isinstance(key, str) and key in questions:
+                label += f"（{key}）"
+                rejected[key] = f"{label}　{e}"
+            invalid.append(f"{label}　{e}")
     if checks:
         args["checks"] = checks
     message = tool(run, args) if args else ""
-    # A retry of the identical packet is idempotent for work history, too.
+    written = lines(run / "review/chat/out.jsonl")[len(recorded):] if args else []
+    refused = [e for e in written if e["t"] in ("rejected", "check-rejected", "about-rejected")]
     payload_id = digest(json_text(payload).encode())
-    if not invalid and not any(
-        x in message for x in ("書き直すもの", "書き直す結果", "書き直す前提")
-    ):
-        prior_rows = lines(run / "work.jsonl")
-        if not any(x["payload"] == payload_id for x in prior_rows):
-            # Retrying just a subset must not create another T number. Previously
-            # assigned IDs and same-titled notes with distinct evidence stay intact.
-            seen = {
-                json.dumps(item, sort_keys=True)
-                for x in prior_rows
-                for item in x.get("omitted", [])
-            }
-            additions = []
-            for item in omitted:
-                signature = json.dumps(item, sort_keys=True)
-                if signature not in seen:
-                    additions.append(item)
-                    seen.add(signature)
-            log(run / "work.jsonl", dict(payload=payload_id, checked=checked, omitted=additions, **receipt))
-    else:
+    if invalid or refused:
         invalid.append(RETRY_WORK)
-    log(run / "attempts.jsonl", dict(payload=payload_id, errors=invalid))
+    # A partial submission can add notes, but cannot certify a packet. Retrying a
+    # subset retains every T number, including same-titled notes with distinct evidence.
+    prior_rows = lines(run / "work.jsonl")
+    seen = {fingerprint(o) for row in prior_rows for o in row.get("omitted", [])}
+    additions = []
+    for item in omitted:
+        signature = fingerprint(item)
+        if signature not in seen:
+            additions.append(item)
+            seen.add(signature)
+    if invalid:
+        if additions:
+            log(run / "work.jsonl", dict(payload=payload_id, checked=[], omitted=additions, partial=True))
+    elif not any(x["payload"] == payload_id and not x.get("partial") for x in prior_rows):
+        log(run / "work.jsonl", dict(payload=payload_id, checked=checked, omitted=additions, **receipt))
+    accepted = (used | answered | accepted_titles) - {e.get("key", e.get("id")) for e in refused}
+    log(run / "attempts.jsonl", dict(payload=payload_id, errors=invalid,
+                                     rejected=rejected, accepted=sorted(accepted)))
     if part and not invalid:
         # The shared collector lists the entire run's open checks; do not
         # prompt an investigator to submit someone else's unfinished work.
@@ -572,6 +627,7 @@ def submit_and_finish(run, payload):
     submission = fingerprint(payload)
     done = run / "done.json"
     if done.exists():
+        verify_receipt(run)
         require(
             load(done).get("submission") == submission,
             "確定済みのため提出できません。根拠の訂正には amend を使ってください。",
@@ -611,6 +667,7 @@ def _unfinished(run, c):
 
 def finish(run):
     if (run / "done.json").exists():
+        verify_receipt(run)
         return
     require(current(run)["ready"], "確認が残っています。status で未確認分を確認してください。")
     _save_done(run)
@@ -623,7 +680,8 @@ def _save_done(run, submission=None):
         "不備が残っています。status と提出内容を確認してください。",
     )
     # The successful submission separates reading from verification in a trial.
-    record = {"time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "n": b["n"]}
+    record = {"time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+              "n": b["n"], "receipt": _receipt(run), "verification_ids": []}
     if submission is not None:
         record["submission"] = submission
     atomic(run / "done.json", record)
@@ -633,6 +691,7 @@ def amend(run, item, reason, payload):
     """Append an evidence correction, never a decision. Only this ID loses its old binding."""
     require((run / "done.json").exists(), "確定前の修正は submit の replace で行います。")
     require(not load(run / "source.json").get("demo"), "練習用の原文は変更できません。")
+    sealed = verify_receipt(run)
     require(
         reason.strip() and len(reason) <= 300 and not SENSITIVE.search(reason.encode()),
         "新たに確認した事実を300字以内で指定してください。",
@@ -654,7 +713,8 @@ def amend(run, item, reason, payload):
             "指定の題は未登録、またはすでに候補へ戻っています。",
         )
         key = "restored-" + item.replace("問い", "question-")
-        while key in {x["key"] for x in active.values()}:
+        known = registered(records)
+        while key in known:
             key += "x"
         i = "chat-" + str(max([int(k.split("-")[-1]) for k in active] + [0]) + 1)
         b = {**payload, "key": key}
@@ -688,4 +748,11 @@ def amend(run, item, reason, payload):
         event["previous"] = old["sha"]
         event["sha"] = digest((old["sha"] + ":" + event["sha"] + ":" + event["time"]).encode())[:24]
     log(run / "review/chat/out.jsonl", event)
-    return f"{i} を未回答として保存しました。他の判断は維持されます。"
+    if sealed:
+        # The run lock covers the append and the atomic update. A crash between
+        # them leaves a detectable mismatch, never a silently shortened history.
+        done = load(run / "done.json")
+        name = "review/chat/out.jsonl"
+        done["receipt"][name] = digest((run / name).read_bytes())
+        atomic(run / "done.json", done)
+    return f"{i} を保存しました。一覧は list {run.name} で確認できます。"

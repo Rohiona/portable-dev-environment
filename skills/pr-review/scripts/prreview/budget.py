@@ -10,8 +10,8 @@ from .snapshot import SENSITIVE
 PROGRESS_MS = 180_000
 INTERVAL_MS = 600_000
 VERIFY = {"probe", "ui-preview", "compare-dry"}
-READ_ONLY = {"status", "list", "stats", "evidence", "inspect", "selected", "drafts"}
-DIALOGUE = {"next", "resume", "more", "intro", "answer", "change", "later", "void"}
+READ_ONLY = {"status", "stats", "evidence", "inspect", "selected", "drafts"}
+DIALOGUE = {"choose", "next", "more", "intro", "answer", "change", "later", "void"}
 
 
 def _now():
@@ -148,6 +148,10 @@ def guard(run, args, invoke):
     command = args.command
     path = run / "budget.json"
     with lock(run / "review/.budget.lock"):
+        # Even at a budget stop, the entire inventory must remain readable.
+        # Reading it must not resume, stop or extend the verification clock.
+        if command in ("list", "resume", "libraries"):
+            return invoke()
         tracked = path.exists() or (run / "verification.jsonl").exists()
         if not tracked and command not in VERIFY and command not in {"budget", "usage"}:
             return invoke()

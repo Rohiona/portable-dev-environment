@@ -100,7 +100,7 @@ class Evidence(unittest.TestCase):
         for text in ("【V1・chat-1】", "今回から", "改善課題", "未確認",
                      "chat-2", "別の表示", "実機が必要", "検証端末"):
             self.assertIn(text, view)
-        self.assertIn("【V1・chat-1】", send("resume", self.key))
+        self.assertIn("【chat-1】", send("resume", self.key))
         self.assertIn("実機が必要", send("next", self.key, "chat-2", result=2))
         self.assertIn("検証で結論が出ていないもの 1件", send("status", self.key))
         self.assertEqual(json.loads(send("usage", self.key))["verification"]["unfinished"], ["chat-2"])
@@ -114,7 +114,8 @@ class Evidence(unittest.TestCase):
         self.assertIn("再現済み", send("probe", self.key, "chat-1", "--replay"))
         self.assertNotEqual(rec["id"], self.entry()["id"])
         send("answer", self.key, "V1", "fix", "依頼", result=2)
-        self.assertIn("V2", send("resume", self.key))
+        self.assertIn("【chat-1】", send("resume", self.key))
+        self.assertIn("V2", send("next", self.key))
         answered = send("answer", self.key, "V2", "fix", "依頼")
         for text in ("未確認の改善課題", "chat-2", "実機が必要"):
             self.assertIn(text, answered)
@@ -130,7 +131,8 @@ class Evidence(unittest.TestCase):
         self.assertIn("chat-1", send("next", self.key, result=2))
         self.assertEqual(json.loads(send("selected", self.key)), {})
         send("probe", self.key, "chat-1", "--replay", result=2)
-        self.assertIn("検証端末", send("list", self.key))
+        self.assertIn("検証前", send("list", self.key, result=2))
+        self.assertIn("検証端末", send("inspect", self.key, "chat-2"))
 
     def test_only_explicit_defer_sets_an_unfinished_probe_aside(self):
         self.finish(cli.finding(), cli.finding(key="next", title="別の表示"))

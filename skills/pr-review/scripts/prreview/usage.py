@@ -10,7 +10,7 @@ from .core import Problem, atomic, json_text, lines, load, require, validated_bo
 
 PHASES = {"materials": "資料の確認", "scripts": "台本の作成・修正を含む検証", "other": "その他"}
 REPORTS = {**PHASES, "total": "全工程（内訳と別に計測した値）"}
-MATERIALS = {"brief", "focus", "related", "batch", "context", "read", "history"}
+MATERIALS = {"brief", "focus", "related", "batch", "context", "read", "history", "tests"}
 
 
 def tokens(value):

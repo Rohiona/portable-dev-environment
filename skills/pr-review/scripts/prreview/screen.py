@@ -10,13 +10,16 @@ from .snapshot import allowed
 OPS = {
     "click": (("selector",), ()),
     "input": (("selector","value"), ()),
+    "files": (("selector", "files"), ()),
     "navigate": (("url",),("replace","reader","field")),
     "back": ((),()), "forward": ((),()), "clearAlerts": ((),()),
     "render": ((),("props",)), "tick":(("ms",),()),
     "resolve": (("index","value"),("status",)), "reject": (("index",),("value",)),
+    "resolveMock": (("index", "value"), ()), "rejectMock": (("index",), ("value",)),
     "position": (("value",),()),
 }
-OBSERVE = {"text","visible","url","alerts","requests","positions","permissions","timers","readings","calls"}
+OBSERVE = {"text","visible","url","alerts","requests","positions","permissions","timers","readings","calls",
+           "callbacks", "deferred"}
 
 
 def _index(value, limit=256):
@@ -29,10 +32,45 @@ def _point(value):
         and -90<=value["latitude"]<=90 and -180<=value["longitude"]<=180)
 
 
+def _recorders(props, ids):
+    """Markers are legal only as prop values. Names address one log per scene."""
+    todo = list(props.values())
+    require("$callback" not in props, "記録用の関数は props の各値に指定してください。")
+    while todo:
+        v = todo.pop()
+        if isinstance(v, list):
+            todo.extend(v)
+        elif isinstance(v, dict):
+            if "$callback" not in v:
+                todo.extend(v.values())
+                continue
+            name = v["$callback"]
+            require(len(v) == 1 and isinstance(name, str)
+                    and re.fullmatch("[A-Za-z][A-Za-z0-9_-]{0,63}", name)
+                    and name not in ("constructor", "prototype"),
+                    "$callback には記録名だけを指定してください。")
+            ids.add(name)
+            require(len(ids) <= 32, "記録する関数は1シナリオ32種類までです。")
+
+
+def _files(items):
+    require(isinstance(items, list) and 1 <= len(items) <= 8, "合成ファイルは1〜8件です。")
+    for f in items:
+        ev.fields(f, ("name",), ("type", "size", "lastModified"))
+        name, mime = f["name"], f.get("type", "")
+        require(isinstance(name, str) and 1 <= len(name) <= 128 and name not in (".", "..")
+                and not re.search(r"[\\/:\x00-\x1f\x7f-\x9f]", name),
+                "合成ファイルにはパスを含まない名前を指定してください。")
+        require(isinstance(mime, str) and re.fullmatch(r"[ -~]{0,100}", mime)
+                and all(_index(f.get(k, 0), 2**53) for k in ("size", "lastModified")),
+                "合成ファイルの type、size、lastModified を確認してください。")
+
+
 def scenario(data, readers):
     ev.fields(data, ("steps",), ("props","instances","initial","refresh","hidden","remountOnPath"))
     initial=data.get("initial",{})
-    ev.fields(initial,(),("url","position","permission"))
+    ev.fields(initial,(),("url","position","permission","intersection"))
+    require(initial.get("intersection", "idle") == "idle", "intersection は idle のみ指定できます。")
     require(initial.get("permission","prompt") in ("prompt","denied","granted"),"権限の指定が不正です。")
     require(initial.get("position")=="pending" or _point(initial.get("position")), "位置情報を確認してください。")
     if "url" in initial:ev.clean(initial["url"],1500)
@@ -42,6 +80,9 @@ def scenario(data, readers):
     props=data.get("instances",[data.get("props",{})])
     require(isinstance(props,list) and 1<=len(props)<=8 and all(isinstance(p,dict) for p in props),
             "部品の入力はオブジェクトで指定します。")
+    ids = set()
+    for item in props:
+        _recorders(item, ids)
     if "hidden" in data:ev.clean(data["hidden"],160)
     steps=data["steps"]
     require(isinstance(steps,list) and len(steps)<=40,"操作は40件までです。")
@@ -52,7 +93,7 @@ def scenario(data, readers):
         required,optional=OPS[op]
         ev.fields(step,("op",*required),optional)
         if "selector" in step:ev.clean(step["selector"],160)
-        if "index" in step:require(_index(step["index"]),"通信番号は0始まりです。")
+        if "index" in step:require(_index(step["index"]),"通信・非同期処理の番号は0〜255です。")
         if "reader" in step:require(_index(step["reader"],readers),"参照する関数番号を確認してください。")
         if "ms" in step:require(_index(step["ms"],86400001),"仮想時間は1日までです。")
         if "url" in step:ev.clean(step["url"],1500)
@@ -60,12 +101,16 @@ def scenario(data, readers):
         if "field" in step:require("reader" in step and isinstance(step["field"],str),"読み取り先が不足しています。")
         if "status" in step:require(_index(step["status"],600) and step["status"]>=100,"HTTP応答コードが不正です。")
         if op=="input":require(isinstance(step["value"],str),"入力は文字列です。")
+        if op=="files":_files(step["files"])
+        if op=="rejectMock" and "value" in step:ev.clean(step["value"],300)
         if op=="position":require(_point(step["value"]),"位置情報を確認してください。")
-        if "props" in step:require(isinstance(step["props"],dict) and "instances" not in data,"単一部品の props を指定してください。")
+        if "props" in step:
+            require(isinstance(step["props"],dict) and "instances" not in data,"単一部品の props を指定してください。")
+            _recorders(step["props"], ids)
 
 
 _LEAVES = {"value","return","request","stringify","children","error","throw","search","path"}
-_CALLABLES = {"return","request","stringify","throw","factory","identity","prop"}
+_CALLABLES = {"return","request","stringify","throw","factory","identity","prop","deferred"}
 
 
 def _mock_name(name):
@@ -96,7 +141,7 @@ def _validate_exports(exports):
             elif kind == "prop":
                 ev.fields(definition, ("kind", "key"))
                 require(_mock_name(definition["key"]), f"{path} の key に属性名を指定してください。")
-            elif kind == "identity":
+            elif kind in ("identity", "deferred"):
                 ev.fields(definition, ("kind",))
             else:
                 require(kind in _LEAVES, f"{path} の模擬方法に対応していません。")
@@ -226,6 +271,10 @@ def preview(run,spec,full=False):
         text=last["text"][:260],alerts=[s[:160] for s in last["alerts"][-3:]],
         requests=[q['status'] for q in last['requests'][:30]],positions=len(last["positions"]),
         logs=len(last["logs"]),timers=last["timers"],mocked=len(result['mocked']))
+    if last.get("callbacks"):
+        compact["callbacks"] = {name:len(rows) for name,rows in last["callbacks"].items()}
+    if last.get("deferred"):
+        compact["deferred"] = [d["status"] for d in last["deferred"][:30]]
     return json.dumps(compact,ensure_ascii=False)
 
 
@@ -249,7 +298,8 @@ def observe(frame,field):
             raise ev.Unavailable("模擬関数の呼び出し記録を確認できません。")
         return sum(row["module"]==field["module"] and row["name"]==field["name"] for row in calls)
     path=field.split(".")
-    require(path[0] in OBSERVE and len(path)<=5,"観測する項目を確認してください。")
+    require(path[0] in OBSERVE and len(path)<=(12 if path[0]=="callbacks" else 5),
+            "観測する項目を確認してください。")
     value=frame
     for k in path:
         if isinstance(value,list) and k=="length":
@@ -333,6 +383,10 @@ def _waiting(last,settle=None):
     for i,q in calls[:3]:
         found.append(f"通信 index {i} {ev._line(q.get('method',''),10)} {ev._line(q.get('url',''),120)}".rstrip())
     if len(calls)>3:found.append(f"通信 ほか{len(calls)-3}件")
+    deferred = [(i,q) for i,q in enumerate(last.get("deferred", [])) if q["status"] == "pending"]
+    for i,q in deferred[:3]:
+        found.append(f"非同期模擬 index {i} {ev._line(q['module'],80)} / {ev._line(q['name'],80)}")
+    if len(deferred)>3:found.append(f"非同期模擬 ほか{len(deferred)-3}件")
     places=sum(p["status"]=="pending" for p in last["positions"])
     if places:found.append(f"位置情報 {places}件")
     if last["timers"]:
@@ -364,6 +418,7 @@ def experiment(run,tree,spec,side):
     # A stop names every cause on both sides at once: the log as it was written, and what
     # is still waiting. One cause per run made the reviewer guess the text and the timing.
     noise,idle=[],[]
+    pending_mock = False
     for k in order:
         case=spec[k]
         last=result["observations"][k]["frames"][-1]
@@ -373,6 +428,7 @@ def experiment(run,tree,spec,side):
         if not case.get("pending"):
             # The earlier version runs the same script only for comparison, so it is not measured.
             measure=(lambda waits,scene=case["scenario"]:(_settle(run,tree,spec["ui"],scene,side,waits) or [None])[0]) if side=="repo" else None
+            pending_mock |= any(x["status"] == "pending" for x in last.get("deferred", []))
             waiting=_waiting(last,measure)
             if waiting:idle.append(f"{k} 側　{waiting}")
     if noise or idle:
@@ -382,15 +438,16 @@ def experiment(run,tree,spec,side):
                    "台本の条件から出て当然のログなら、実際のとおりに level と text を logs に書きます。"
                    "出るはずのないログなら、模擬の値や入力の不足を直します。"]
         if idle:
-            said+=["通信・位置情報・タイマーに待機中の処理があります。",*idle,
-                   "通信は resolve / reject、位置情報は position、タイマーは tick で進めてから観測します。"
+            kinds = "通信・位置情報・タイマー" + ("・非同期模擬" if pending_mock else "")
+            said+=[kinds+"に待機中の処理があります。",*idle,
+                   "通信は resolve / reject、位置情報は position、タイマーは tick、非同期模擬は resolveMock / rejectMock で進めてから観測します。"
                    "応答前の画面そのものを調べるときだけ pending に理由を書きます。"]
         return dict(result,state="不成立",reason="　".join(said))
     if side=="repo":
         moved={}
         for k in order:
             last=result["observations"][k]["frames"][-1]
-            answered=not any(x["status"]=="pending" for x in [*last["requests"],*last["positions"]])
+            answered=not any(x["status"]=="pending" for x in [*last["requests"],*last["positions"],*last.get("deferred",[])])
             if spec[k].get("pending") and answered and last["timers"]:
                 after=_after_timers(run,tree,spec,spec[k]["scenario"],side,last)
                 if after:moved[k]=after

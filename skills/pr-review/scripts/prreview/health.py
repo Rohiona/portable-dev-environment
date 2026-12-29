@@ -9,7 +9,7 @@ from .core import ROOT, RUNS, Problem, board, load, node_env, require, run_child
 def verify():
     home = ROOT.parent
     package = load(home / "package.json")
-    for doc in ("submit", "verification", "structure", "screen", "usage", "trials"):
+    for doc in ("submit", "verification", "regression", "structure", "screen", "usage", "trials"):
         require((home / f"references/{doc}.md").is_file(), "提出または検証の書式が見つかりません。")
     for name, expected in package["dependencies"].items():
         manifest = home / "node_modules" / name / "package.json"

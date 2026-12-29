@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from . import __version__
-from .core import ENGINE, ROOT, Problem, digest, json_text, lines, load, log, require, stamp
+from .core import ENGINE, ROOT, Problem, atomic, digest, json_text, lines, load, log, require, stamp
 from .intake import REF, FINDS, registered
 from .snapshot import SENSITIVE, allowed
 
@@ -53,6 +53,9 @@ def _line(value, limit):
 # Fixed messages the engine raises when a script cannot be played as written.
 HINTS = {
     "missing request": "台本の resolve / reject が指す番号の通信が、その時点で応答待ちではありません。",
+    "missing deferred mock": "deferred の呼び出し番号を確認してください。通信とは別に0から数え、完了できるのは1度だけです。",
+    "expected file input": "files にはファイル選択用の input を指定してください。",
+    "multiple files not allowed": "複数のファイルを選ぶには multiple が必要です。",
     "history": "back / forward で動かせる履歴がありません。",
     "selector must match exactly once": "セレクターに当たる要素が0件か複数です。",
     "inactive target": "対象か祖先の要素が非表示または無効です。",
@@ -562,7 +565,7 @@ def linked_checks(run,info,item):
             if q.get("reviewKey") and linked.intersection(latest.get(f"問い{i}",{}).get("findings",[]))}
 
 
-def evaluate(run, info, item, spec, proof):
+def evaluate(run, info, item, spec, proof, *, jest_repo=None):
     tree = artifact(run, info, "tree-id.json")
     body = item["body"]
     for ref in body["refs"]:
@@ -576,6 +579,9 @@ def evaluate(run, info, item, spec, proof):
                 "指摘に結び付いた構造・重複候補を検証してください。"+"、".join(sorted(linked)))
         if any(k.startswith("D") for k in linked):
             require("dry" in spec,"重複の指摘は同じ入力で両方の処理を確認してください。")
+    if "jest" in spec:
+        from .regression import verify
+        return verify(run, info, tree, item, spec, proof, jest_repo)
     if "architecture" in spec:
         from .structure import verify_group
         return verify_group(run, info, tree, item, spec, proof)
@@ -618,7 +624,8 @@ def history(run, board):
     """Never apply evidence from another revision, even when the ID is reused."""
     latest = {}
     info = load(run / "source.json")
-    for e in lines(run / "verification.jsonl"):
+    records = lines(run / "verification.jsonl")
+    for e in records:
         require(
             e.get("head") == info["head"] and e.get("base") == info["base"],
             "検証対象の版が一致しません。",
@@ -632,6 +639,12 @@ def history(run, board):
                 # legacy screen result as version-matched evidence for a question.
                 e = dict(e, state=UNKNOWN, reason="旧記録は React の版が未照合です。start --new で同じ版を準備してください。")
             latest[key] = e
+    # A deleted retry must not bring back an earlier, now stale confirmation.
+    if (run / "done.json").exists():
+        done = load(run / "done.json")
+        if "receipt" in done:
+            require(done.get("verification_ids") == [r["id"] for r in records],
+                    "検証の記録に欠落または順番の不一致があります。元の履歴を確認してください。")
     return latest
 
 
@@ -654,8 +667,13 @@ def show(row):
         return PENDING
     s = [row["state"], row["reason"]]
     spec, proof = row["plan"], row["proof"]
-    if "basis" in spec:
+    if spec.get("basis"):
         s.append("期待・根拠 " + spec["basis"])
+    if case := proof.get("jest"):
+        origin = "追加ケース" if case["added"] else "既存テスト"
+        s.append(f"Jest {origin} {case['test']}　{case['name']}")
+        if case.get("red"):
+            s.append(f"RED　期待 {case['expected']}、観測 {case['received']}")
     if spec.get("condition"):
         s.append("前提条件 " + spec["condition"])
     if spec.get("mock_basis"):
@@ -706,7 +724,7 @@ def budget(run):
     return summary(run)
 
 
-def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None):
+def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None, jest_repo=None):
     require(
         (run / "done.json").exists() and policy(run),
         "現行版の資料を使い、提出を確定してから検証してください。",
@@ -749,7 +767,8 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None):
             )
         try:
             safe_bytes(spec)
-            verdict, reason = evaluate(run, info, item, spec, proof)
+            require(jest_repo is None or "jest" in spec, "--jest-repo は Jest 検証だけに指定してください。")
+            verdict, reason = evaluate(run, info, item, spec, proof, jest_repo=jest_repo)
         except (KeyError, TypeError, ValueError, OSError) as e:
             raise Problem("検証データや実行環境を確認してください。" + GUIDE) from e
         except Unavailable as exc:
@@ -785,6 +804,10 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None):
         record["improvement"] = snapshot(item, record)
     record["id"] = digest(safe_bytes(record, 2_000_000) + os.urandom(16))[:20]
     log(run / "verification.jsonl", record)
+    done = load(run / "done.json")
+    if "receipt" in done:
+        done["verification_ids"].append(record["id"])
+        atomic(run / "done.json", done)
     note = ""
     if verdict == UNKNOWN:
         note = "\n" + ("検証で結論が出ていません。" if unfinished(record) else "")

@@ -213,12 +213,14 @@ class Flow(unittest.TestCase):
             {"id": f"問い{n + 1}", "result": "未確認", "note": "決め手がない。"}
             for n in range(len(plan["questions"]))
         ]
-        payload = dict(checked=["P1"], findings=[finding()], checks=reqs, omitted=["変数名の好み"])
+        payload = dict(checked=["P1"], findings=[finding(), finding(key="bad")], checks=reqs,
+                       omitted=[dict(title="変数名の好み", note="実害がない", refs=[])])
         send("submit", key, stdin=payload)
         send("submit", key, stdin=payload)
         self.assertEqual(len((base / "work.jsonl").read_text().splitlines()), 1)
         self.assertIn("未回答 1件", send("finish", key))
-        self.assertIn("変数名の好み", send("list", key))
+        self.assertIn("検証前", send("list", key, result=2))
+        self.assertIn("変数名の好み", send("inspect", key, "T1"))
         self.assertIn("Local fixture", send("history", key, "chat-1", "--repo", REPO))
         send("submit", key, stdin=payload, result=2)
         send("answer", key, "V1", "fix", "直す", result=2)
@@ -251,13 +253,13 @@ class Flow(unittest.TestCase):
             "submit",
             key,
             stdin=dict(
-                about=about(), checked=["P1"], findings=[finding()], omitted=["別の欄の説明"]
+                about=about(), checked=["P1"], findings=[finding()], omitted=[dict(title="別の欄の説明", note="今回の変更の対象外", refs=[])]
             ),
         )
         send("finish", key)
         confirm(key)
         card = send("next", key)
-        self.assertEqual(send("resume", key), card)
+        self.assertEqual(send("resume", key), send("list", key))
         send("answer", key, "V1", "fix", "直してほしい")
         send("draft", key, "chat-1", stdin="以前の案")
         send(
@@ -286,7 +288,8 @@ class Flow(unittest.TestCase):
         x = finding(title="新しく判明した表示上の問題")
         x.pop("key")
         send("amend", key, "T1", "--reason", "実害を確認", stdin=x)
-        self.assertNotIn("具体的な弊害を確認できず", send("list", key))
+        self.assertIn("chat-2", send("list", key, result=2))
+        self.assertIn("候補に復帰 → chat-2", send("inspect", key, "T1"))
         self.assertEqual(set(json.loads(send("selected", key))), {"chat-1"})
         confirm(key, "chat-2")
         self.assertIn("chat-2", send("next", key))
@@ -320,13 +323,14 @@ class Flow(unittest.TestCase):
                 about=about(),
                 checked=["P1"],
                 findings=[conditional],
-                omitted=["変数名の好み", "根拠のない通信遅延の懸念"],
+                omitted=[dict(title="変数名の好み", note="好みのみ", refs=[]),
+                         dict(title="根拠のない通信遅延の懸念", note="発生条件の裏付けなし", refs=[])],
             ),
         )
         self.assertIn("未回答 1件", send("finish", key))
         confirm(key, condition="APIが空配列を返す場合")
         card = send("next", key)
-        self.assertEqual(send("resume", key), card)
+        self.assertEqual(send("resume", key), send("list", key))
         for field in (
             "brief", "when", "premise", "happens", "trouble", "recover",
             "before_why", "purpose", "fix", "risk", "unsure",
@@ -363,12 +367,12 @@ class Flow(unittest.TestCase):
         for field in ("premise", "now", "undecided", "decide", "before_why", "risk"):
             self.assertIn(gap[field], card)
         self.assertNotIn("戻し方　", card)
-        self.assertEqual(send("resume", key), card)
+        self.assertEqual(send("resume", key), send("list", key))
         error = send(
             "amend", key, "chat-1", "--reason", "仕様の確認", stdin={"decide": "なし"}, result=2
         )
         self.assertIn("decide", error)
-        self.assertEqual(send("resume", key), card)
+        self.assertEqual(send("resume", key), send("list", key))
         detail = send("more", key, "V1")
         for field in ("undecided", "now"):
             self.assertIn(gap[field], detail)
@@ -466,7 +470,7 @@ class Flow(unittest.TestCase):
         self.assertIn("戻し方　", first)
         self.assertIn("修正時の注意　", first)
         self.assertIn("根拠", send("inspect", key, "explain-1"))
-        self.assertEqual(send("resume", key), first)
+        self.assertEqual(send("resume", key), send("list", key))
         history = RUNS / key / "review/shown.jsonl"
         self.assertEqual(len(history.read_text().splitlines()), 1)
         self.assertEqual(json.loads(send("selected", key)), {})
