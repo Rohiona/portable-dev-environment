@@ -329,6 +329,26 @@ module.exports = function browser(bridge, initial) {
     return true
   }
 
+  // Function mocks have their own creation indices. Retain only the label and
+  // status after settlement, never the arguments or the result.
+  const deferred = [], pendingMocks = new Map()
+  function defer(module, name) {
+    return new Promise((resolve, reject) => {
+      if (deferred.length >= 256) unavailable("deferred mock limit")
+      const id = deferred.push({ module, name, status: "pending" }) - 1
+      pendingMocks.set(id, { resolve, reject })
+    })
+  }
+  function settleMock(id, success, value) {
+    const task = pendingMocks.get(id)
+    if (!task) return false
+    pendingMocks.delete(id)
+    deferred[id].status = success ? "resolved" : "rejected"
+    if (success) task.resolve(value)
+    else task.reject(new Error(typeof value === "string" ? value : undefined))
+    return true
+  }
+
   const permission = initial.permission ?? "prompt", waiting = new Set()
   let point = initial.position ?? null
   function position(value) {
@@ -373,6 +393,15 @@ module.exports = function browser(bridge, initial) {
   }
 
   events(win)
+  // Opt in only for scenarios that do not depend on element visibility.
+  if (initial.intersection === "idle") {
+    win.IntersectionObserver = class IntersectionObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return [] }
+    }
+  }
   Object.assign(win, {
     window: win, self: win, history, navigator, URL, URLSearchParams, Event, PopStateEvent, CustomEvent,
     sessionStorage: storage(), localStorage: storage(), AbortController, AbortSignal,
@@ -386,11 +415,16 @@ module.exports = function browser(bridge, initial) {
   })
   Object.defineProperty(win, "location", { get: () => location, set: (value) => move(value) })
   function snapshot() {
+    // How long each waiting timer still has, soonest first. A check that stops on a
+    // waiting timer can then say how far the script must advance the clock.
+    const waits = [...timers.values()].map((t) => ({ ms: t.due - now, every: t.repeat }))
+      .sort((a, b) => a.ms - b.ms).slice(0, 8)
     return {
       url: path(current()), alerts: [...alerts], requests: requests.map((r) => ({ ...r, headers: [...r.headers] })),
+      deferred: deferred.map((r) => ({ ...r })),
       positions: positions.map((r) => ({ ...r })), permissions: permissions.map((r) => ({ ...r })),
-      now, timers: timers.size, unsupported: [...unsupported],
+      now, timers: timers.size, waits, unsupported: [...unsupported],
     }
   }
-  return { move, go, position, tick, request, settle, clearAlerts() { alerts.length = 0 }, snapshot }
+  return { move, go, position, tick, request, settle, defer, settleMock, clearAlerts() { alerts.length = 0 }, snapshot }
 }

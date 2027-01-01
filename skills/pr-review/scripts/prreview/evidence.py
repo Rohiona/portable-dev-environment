@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from . import __version__
-from .core import ENGINE, ROOT, Problem, digest, json_text, lines, load, log, require, stamp
+from .core import ENGINE, ROOT, Problem, atomic, digest, json_text, lines, load, log, require, stamp
 from .intake import REF, FINDS, registered
 from .snapshot import SENSITIVE, allowed
 
@@ -19,8 +19,21 @@ CONDITIONAL = "条件付き再現"
 REFUTED = "反証済み"
 UNKNOWN = "未確認"
 DOCUMENT = "資料照合"
+STRUCTURE = "構造照合"
+DUPLICATE = "重複照合"
 PENDING = "検証前"
 BLOCKED = {PENDING, UNKNOWN, REFUTED}
+CONFIRMED = {PASS, CONDITIONAL, DOCUMENT, STRUCTURE, DUPLICATE}
+# Why a check ended without confirming the finding. The first two are results of a
+# completed check. The others mean the finding has not been checked yet.
+NOT_SEEN, CONTRARY = "試した条件では起きず", "指摘と異なる結果"
+UNDECIDED, HALTED = "判定できず", "実行未完了"
+# The earlier version shows the failure, but the control is expected to show the same thing.
+# A version that did not have the feature yet gives that result too, so it settles nothing.
+SAME_AS_CONTROL = (
+    "変更前も観測は同じ。ただし対照の期待値が問題の観測値と同じで、"
+    "機能がまだ無かっただけでも同じ結果になるため、以前からの問題とは決めません。"
+)
 GUIDE = "依存と検証方法は references/verification.md を確認してください。"
 # No shell, arbitrary command, local dependency paths or user-written runner.
 TYPES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -29,6 +42,79 @@ RUNNERS = {"probe.cjs", "bundle-check.cjs", "compare-functions.cjs", "compare-bl
 
 class Unavailable(Problem):
     """A valid request did not yield trustworthy observations."""
+
+
+def _line(value, limit):
+    """One printable line from text that came out of the reviewed tree or its run."""
+    text = "".join(c if c.isprintable() else " " for c in str(value))
+    return " ".join(text.split())[:limit]
+
+
+# Fixed messages the engine raises when a script cannot be played as written.
+HINTS = {
+    "missing request": "台本の resolve / reject が指す番号の通信が、その時点で応答待ちではありません。",
+    "missing deferred mock": "deferred の呼び出し番号を確認してください。通信とは別に0から数え、完了できるのは1度だけです。",
+    "expected file input": "files にはファイル選択用の input を指定してください。",
+    "multiple files not allowed": "複数のファイルを選ぶには multiple が必要です。",
+    "history": "back / forward で動かせる履歴がありません。",
+    "selector must match exactly once": "セレクターに当たる要素が0件か複数です。",
+    "inactive target": "対象か祖先の要素が非表示または無効です。",
+    "unsupported default action": "リンクの遷移やフォーム送信になる要素は操作できません。",
+}
+
+
+def explain(response):
+    """Say what stopped the run and what to correct. A bare code leaves only guessing."""
+    code = _line(response.get("error", ""), 120)
+    detail = response.get("detail")
+    if not isinstance(detail, dict):
+        return code
+
+    def imports(rows):
+        found = []
+        for r in rows[:16] if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            names = [_line(n, 60) for n in r.get("names") or [] if isinstance(n, str)][:16]
+            files = [_line(f, 160) for f in r.get("files") or [] if isinstance(f, str)][:2]
+            more = r.get("more") if type(r.get("more")) is int and r["more"] > 0 else 0
+            found.append(f"\"{_line(r.get('name'), 160)}\"" + (f"（{'、'.join(names)}）" if names else "")
+                         + (f"［{'、'.join(files)}{f' ほか{more}件' if more else ''}］" if files else ""))
+        return "、".join(found)
+
+    parts = [code]
+    if detail.get("missing"):
+        parts.append("読み込めない import　" + imports(detail["missing"]) + "　外部パッケージと収録外のファイルは"
+                     "読み込みません。模擬に同じ指定子で丸括弧内の名前を定義するか、収録済みのファイルを指定してください。"
+                     "角括弧内は import しているファイルです。")
+    if detail.get("incomplete"):
+        parts.append("模擬に足りない名前　" + imports(detail["incomplete"])
+                     + "　その模擬から import される名前をすべて定義してください。")
+    if detail.get("masked"):
+        parts.append("収録済みのファイルと重なる模擬　" + imports(detail["masked"]))
+    thrown = detail.get("thrown")
+    if isinstance(thrown, dict):
+        message = _line(thrown.get("message", ""), 300)
+        kind = _line(thrown.get("name", ""), 40)
+        text = "実行中のエラー　" + (f"{kind}: {message}" if kind else message)
+        at = thrown.get("at")
+        if isinstance(at, dict):
+            text += f"　発生箇所 {_line(at.get('file'), 160)} の「{_line(at.get('code'), 160)}」"
+        elif message in HINTS:
+            text += "　" + HINTS[message]
+        parts.append(text)
+    dom = detail.get("dom")
+    if isinstance(dom, dict):
+        parts.append(f"模擬画面が受け付けない操作　{_line(dom.get('op'), 24)} {_line(dom.get('reason'), 120)}")
+    if isinstance(detail.get("unsupported"), list) and detail["unsupported"]:
+        parts.append("模擬ブラウザーにない機能　" + "、".join(_line(x, 60) for x in detail["unsupported"][:8]))
+    target = detail.get("target")
+    if isinstance(target, dict):
+        why = _line(target.get("reason"), 120)
+        parts.append(f"操作の対象　{_line(target.get('selector'), 160)}　{why}　{HINTS.get(why, '')}".rstrip("　"))
+    if isinstance(detail.get("logs"), list) and detail["logs"]:
+        parts.append("後始末で出た記録　" + " / ".join(_line(x, 200) for x in detail["logs"][:3]))
+    return "　".join(parts)[:1200]
 
 
 def versions():
@@ -174,7 +260,7 @@ def runner(name, data):
         raise Unavailable("検証結果が不完全です。" + GUIDE) from err
     safe_bytes(response, 300_000)
     if response.get("ok") is not True:
-        raise Unavailable("検証を完了できません。" + str(response.get("error", ""))[:120])
+        raise Unavailable("検証を完了できません。" + explain(response))
     return response
 
 
@@ -357,6 +443,8 @@ def behavior(run, info, tree, item, spec, proof):
         proof["comparison"] = {"問題を観測": "以前から", "期待どおり": "今回から"}.get(
             old["state"], "比較不可"
         )
+        if proof["comparison"] == "以前から" and same(control["expected"], prob["failure"]):
+            proof["comparison"], proof["comparison_reason"] = "比較不可", SAME_AS_CONTROL
         stated = {"はい": "以前から", "いいえ": "今回から"}.get(item["body"].get("before_answer"))
         if stated and proof["comparison"] not in (stated, "比較不可"):
             return UNKNOWN, "変更前の観測が提出内容と異なります。訂正後に再検証してください。"
@@ -465,25 +553,35 @@ def lock_control(run, info, tree, item, spec, proof):
     )
 
 
-def linked_checks(run,info,item):
-    """Bind only the explicit finding keys returned for mandatory questions."""
-    if not item.get("id") or "dry.json" not in info.get("artifacts",{}):
+def linked_questions(run, plan, item):
+    """Resolve explicit links from the latest answers, including aliases and restored questions."""
+    events = lines(run / "review/chat/out.jsonl")
+    linked = {k for k, x in registered(events).items() if x["id"] == item["id"]}
+    latest = {x["id"]: x for x in events if x["t"] == "check"}
+    restored = {x["restored"] for x in events if x["t"] == "finding"
+                and x["id"] == item["id"] and x.get("restored")}
+    return [q for i, q in enumerate(plan["questions"], 1)
+            if (q.get("category") == "return-use" and f"問い{i}" in restored)
+            or linked.intersection(latest.get(f"問い{i}", {}).get("findings", []))]
+
+
+def linked_checks(run, info, item):
+    if not item.get("id") or "dry.json" not in info.get("artifacts", {}):
         return set()
-    plan=artifact(run,info,"plan.json")
-    events=lines(run/"review/chat/out.jsonl")
-    linked={key for key,x in registered(events).items() if x["id"]==item["id"]}
-    latest={x['id']:x for x in events if x["t"]=="check"}
-    return {q["reviewKey"] for i,q in enumerate(plan["questions"],1)
-            if q.get("reviewKey") and linked.intersection(latest.get(f"問い{i}",{}).get("findings",[]))}
+    plan = artifact(run, info, "plan.json")
+    return {q["reviewKey"] for q in linked_questions(run, plan, item) if q.get("reviewKey")}
 
 
-def evaluate(run, info, item, spec, proof):
+def evaluate(run, info, item, spec, proof, *, jest_repo=None, previous=None):
     tree = artifact(run, info, "tree-id.json")
     body = item["body"]
     for ref in body["refs"]:
         cite(run, info, tree, ref)
     if "blocked" in spec:
         fields(spec, ("blocked", "setup"))
+        if jest_repo:
+            from . import jest_policy
+            jest_policy.blocked(run, info, item, previous)
         return UNKNOWN, clean(spec["blocked"]) + "　次に必要な準備　" + clean(spec["setup"])
     linked=linked_checks(run,info,item)
     if linked:
@@ -491,6 +589,9 @@ def evaluate(run, info, item, spec, proof):
                 "指摘に結び付いた構造・重複候補を検証してください。"+"、".join(sorted(linked)))
         if any(k.startswith("D") for k in linked):
             require("dry" in spec,"重複の指摘は同じ入力で両方の処理を確認してください。")
+    if "jest" in spec:
+        from .regression import verify
+        return verify(run, info, tree, item, spec, proof, jest_repo)
     if "architecture" in spec:
         from .structure import verify_group
         return verify_group(run, info, tree, item, spec, proof)
@@ -515,6 +616,21 @@ def evaluate(run, info, item, spec, proof):
     if "ci" in spec:
         return lock_control(run, info, tree, item, spec, proof)
     proof["tools"] = versions()
+    if "ui" in spec or "entry" in spec:
+        from . import entry_slice
+        route = entry_slice.resolve(run, info, tree, item)
+        if route:
+            proof["entry"] = route
+            if "gap" in route:
+                return UNKNOWN, route["gap"]
+            ui = spec.get("ui", {})
+            if (not isinstance(ui, dict) or ui.get("entry") != route["file"]
+                    or ui.get("symbol", "default") != route["exportedAs"]):
+                return UNKNOWN, f"画面の入口 {route['entry']} から検証してください。"
+        from . import jest_policy
+        ui = spec.get("ui", spec)
+        require(isinstance(ui, dict), "検証の入口を確認してください。")
+        proof["fallback"] = jest_policy.allow(run, info, ui.get("entry"), previous, jest_repo)
     if "ui" in spec:
         from .screen import verify
         return verify(run, info, tree, item, spec, proof)
@@ -533,11 +649,13 @@ def history(run, board):
     """Never apply evidence from another revision, even when the ID is reused."""
     latest = {}
     info = load(run / "source.json")
-    for e in lines(run / "verification.jsonl"):
+    records = lines(run / "verification.jsonl")
+    for e in records:
         require(
             e.get("head") == info["head"] and e.get("base") == info["base"],
             "検証対象の版が一致しません。",
         )
+        require(e["state"] in CONFIRMED | {UNKNOWN, REFUTED}, "不明な検証状態です。記録を確認してください。")
         key = e["item"]
         if key in board["X"] and e["sha"] == board["X"][key]["sha"]:
             if (e["state"] in (PASS, CONDITIONAL) and "ui" in e["plan"]
@@ -546,6 +664,12 @@ def history(run, board):
                 # legacy screen result as version-matched evidence for a question.
                 e = dict(e, state=UNKNOWN, reason="旧記録は React の版が未照合です。start --new で同じ版を準備してください。")
             latest[key] = e
+    # A deleted retry must not bring back an earlier, now stale confirmation.
+    if (run / "done.json").exists():
+        done = load(run / "done.json")
+        if "receipt" in done:
+            require(done.get("verification_ids") == [r["id"] for r in records],
+                    "検証の記録に欠落または順番の不一致があります。元の履歴を確認してください。")
     return latest
 
 
@@ -553,13 +677,38 @@ def state(row):
     return row["state"] if row else PENDING
 
 
+def unfinished(row):
+    """The check reached no conclusion, and the person has not set the finding aside.
+
+    A finding that was run and did not occur is a result. One whose run stopped, or
+    whose script did not hold, has not been checked at all and must not pass in silence.
+    """
+    return bool(row) and row["state"] == UNKNOWN and row["event"] != "defer" \
+        and not row["reason"].startswith((NOT_SEEN, CONTRARY))
+
+
 def show(row):
     if not row:
         return PENDING
     s = [row["state"], row["reason"]]
     spec, proof = row["plan"], row["proof"]
-    if "basis" in spec:
+    if spec.get("basis"):
         s.append("期待・根拠 " + spec["basis"])
+    if case := proof.get("jest"):
+        origin = "追加ケース" if case["added"] else "既存テスト"
+        s.append(f"Jest {origin} {case['test']}　{case['name']}")
+        if case.get("red"):
+            s.append(f"RED　期待 {case['expected']}、観測 {case['received']}")
+    route = proof.get("entry")
+    if route and "entry" in route:
+        if route.get("checks") and not route["missing"]:
+            s.append(f"入口 {route['entry']} の実行、{route['read']}行の入力、"
+                     f"{route['decision']}行の判定、{route['sink']}行の呼び出しを確認")
+        elif row["state"] == UNKNOWN:
+            from .entry_slice import hint
+            s.append(hint(route))
+    if fallback := proof.get("fallback"):
+        s.append("QuickJS の使用理由 " + fallback["reason"])
     if spec.get("condition"):
         s.append("前提条件 " + spec["condition"])
     if spec.get("mock_basis"):
@@ -572,13 +721,18 @@ def show(row):
             t = json.dumps(obj, ensure_ascii=False)
             return t if len(t) <= 70 else t[:69] + "…"
 
+        target = spec.get("symbol", spec.get("observe", ""))
+        if isinstance(target, dict):
+            target = f"{_line(target.get('module', ''), 160)} / {_line(target.get('name', ''), 100)} の呼び出し回数"
         s.append(
-            f"{spec.get('symbol',spec.get('observe',''))}　期待 {short(spec['problem']['expected'])}、"
+            f"{target}　期待 {short(spec['problem']['expected'])}、"
             f"観測 {short(proof['repo']['actual'])}、対照 {short(proof['repo']['control'])}"
         )
     if "comparison" in proof:
         s.append("前後比較 " + proof["comparison"])
-        if "ui" in spec and proof["comparison"] == "比較不可":
+        if "comparison_reason" in proof:
+            s.append("変更前の制約 " + proof["comparison_reason"])
+        elif "ui" in spec and proof["comparison"] == "比較不可":
             reason = proof.get("before", {}).get("reason")
             if reason:
                 s.append("変更前の制約 " + reason[:180])
@@ -605,7 +759,7 @@ def budget(run):
     return summary(run)
 
 
-def record(run, b, key, spec=None, *, replay=False, reopen=None):
+def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None, jest_repo=None):
     require(
         (run / "done.json").exists() and policy(run),
         "現行版の資料を使い、提出を確定してから検証してください。",
@@ -621,10 +775,17 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
     event = "probe"
     started = time.monotonic()
     proof = {}
+    # Stopped before any observation: the runner, its inputs, or a script declared as blocked.
+    halted = False
     if reopen:
         require(state(prev) == REFUTED, "反証済みの指摘だけを戻せます。")
         spec = prev["plan"]
-        event, verdict, reason = "reopen", UNKNOWN, "再調査　" + clean(reopen)
+        event, verdict, reason, halted = "reopen", UNKNOWN, "再調査　" + clean(reopen), True
+    elif defer:
+        require(unfinished(prev), "検証で結論が出ていない指摘だけを保留にできます。")
+        spec = prev["plan"]
+        event, verdict = "defer", UNKNOWN
+        reason = "本人の判断で保留　" + clean(defer) + "　保留前　" + prev["reason"][:400]
     else:
         if replay:
             require(prev and prev["event"] == "probe", "再実行する台本がありません。")
@@ -641,19 +802,19 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
             )
         try:
             safe_bytes(spec)
-            verdict, reason = evaluate(run, info, item, spec, proof)
+            verdict, reason = evaluate(run, info, item, spec, proof, jest_repo=jest_repo, previous=prev)
         except (KeyError, TypeError, ValueError, OSError) as e:
             raise Problem("検証データや実行環境を確認してください。" + GUIDE) from e
         except Unavailable as exc:
-            verdict, reason = UNKNOWN, str(exc)
-    if verdict == UNKNOWN:
+            verdict, reason, halted = UNKNOWN, str(exc), True
+        halted = halted or "blocked" in spec
+    if verdict == UNKNOWN and event != "defer":
         observed = proof.get("repo", {})
         category = (
-            "試した条件では起きず"
-            if observed.get("state") == "期待どおり"
-            else "判定できず"
-            if observed
-            else "実行未完了"
+            HALTED if halted or not proof
+            else proof["outcome"] if proof.get("outcome") in (NOT_SEEN, CONTRARY)
+            else NOT_SEEN if observed.get("state") == "期待どおり"
+            else UNDECIDED
         )
         reason = f"{category}　{reason}"
     revision = bool(prev and prev["event"] == "probe" and not same(prev["plan"], spec))
@@ -672,6 +833,19 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None):
         revision=revision,
         ms=round(1000 * (time.monotonic() - started)),
     )
+    if verdict == UNKNOWN:
+        from .improvements import snapshot
+        record["improvement"] = snapshot(item, record)
     record["id"] = digest(safe_bytes(record, 2_000_000) + os.urandom(16))[:20]
     log(run / "verification.jsonl", record)
-    return f"{key}　{show(record)}\n{budget(run)}"
+    done = load(run / "done.json")
+    if "receipt" in done:
+        done["verification_ids"].append(record["id"])
+        atomic(run / "done.json", done)
+    note = ""
+    if verdict == UNKNOWN:
+        note = "\n" + ("検証で結論が出ていません。" if unfinished(record) else "")
+        note += f"未確認の改善課題に記録しました。根拠と準備は pr-review improvements {run.name} で確認できます。"
+    elif state(prev) == UNKNOWN:
+        note = "\n改善課題の再検証が完了しました。"
+    return f"{key}　{show(record)}{note}\n{budget(run)}"

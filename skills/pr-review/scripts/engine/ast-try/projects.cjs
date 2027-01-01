@@ -53,15 +53,33 @@ function configReader(configs, readText = (file) => fs.readFileSync(file, "utf8"
   }
 }
 
-module.exports = function createProgram(root, dirs, strictNullChecks = false) {
-  const { sources, configs, directories } = indexSnapshot(root)
+// Expand only references shipped in TypeScript's standard library. Never
+// discover library names or files from a snapshot's config or directives.
+function addStandardLibs(files, sources) {
+  const folder = path.dirname(ts.getDefaultLibFilePath({ target: ts.ScriptTarget.ES2022 }))
+  const queue = new Set(["es2022.full"])
+  for (const name of queue) {
+    const key = path.join(folder, "lib." + name + ".d.ts")
+    if (fs.realpathSync(key) !== key) throw new Error("Unexpected type declaration path")
+    const source = fs.readFileSync(key, "utf8")
+    for (const m of source.matchAll(/<reference lib="([a-z0-9.]+)"/g)) queue.add(m[1])
+    sources.add(key)
+    files.push(key)
+  }
+}
+
+module.exports = function createProgram(root, dirs, strictNullChecks = false, selection = {}) {
+  const { includeJS = false, includeTests = false, standardLibs = false } = selection
+  const { sources, configs, directories } = indexSnapshot(root, includeJS)
   const selected = dirs.map((dir) => path.resolve(root, dir)).filter((dir) => directories.has(dir))
   const files = [...sources].filter((file) =>
     selected.some((dir) => file.startsWith(dir + path.sep)) &&
-    !/__tests__|\.test\.|\.stories\./.test(path.relative(root, file)),
+    (includeTests || !/__tests__|\.test\.|\.stories\./.test(path.relative(root, file))),
   ).sort()
+  if (standardLibs) addStandardLibs(files, sources)
   const options = {
     noLib: true,
+    allowJs: includeJS,
     strictNullChecks,
     skipLibCheck: true,
     jsx: ts.JsxEmit.Preserve,

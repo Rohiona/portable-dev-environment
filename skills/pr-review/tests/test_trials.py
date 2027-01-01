@@ -2,9 +2,12 @@
 
 from copy import deepcopy
 import json
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -30,12 +33,22 @@ assert '--include-partial-messages' in sys.argv and '--print' in sys.argv
 assert '--strict-mcp-config' in sys.argv and '--no-session-persistence' in sys.argv
 assert arg('--tools') == '' and arg('--allowedTools') == 'mcp__localreview__review'
 assert arg('--max-budget-usd') == '2.5' and '--effort' not in sys.argv
+assert 'PR_REVIEW_JEST_REPO' not in os.environ
 assert 'CLAUDE_EFFORT' not in os.environ and 'ANTHROPIC_DEFAULT_SONNET_MODEL' not in os.environ
-assert 'brief' in sys.stdin.read()
+prompt = sys.stdin.read()
+assert 'brief' in prompt and 'references/improvement.md' not in prompt
 def log(kind, **fields):
     print(json.dumps(dict(type=kind,session_id=arg('--session-id'),
                           timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),**fields)))
 server = json.load(open(arg('--mcp-config')))['mcpServers']['localreview']
+assert server['env'].get('PR_REVIEW_JEST_REPO')==trusted
+assert 'manual regression' in prompt and '--item' in prompt
+if trusted:
+    assert trusted not in prompt
+    assert '必ず Jest を先に試す' in prompt
+    assert 'ローカルの依存を使う許可がない' not in prompt
+else:
+    assert 'ローカルの依存を使う許可がない' in prompt
 def count(i, o):
     return dict(input_tokens=i, output_tokens=o, cache_read_input_tokens=2, cache_creation_input_tokens=1)
 log('system',subtype='init',model=model,claude_code_version=version)
@@ -76,26 +89,29 @@ class Trials(unittest.TestCase):
         return dict(provider=provider, cli_version=version, latest_version=version,
                     checked_at=stamp(), status="current")
 
-    def example(self, run, version=VERSION, model=MODEL):
+    def example(self, run, version=VERSION, model=MODEL, trusted=None):
         manifest = load(run/"input/plan.json")
         payload = dict(about=t.about(),findings=[],checked=[p["id"] for p in manifest["packets"]],
                        checks=[dict(id=f"問い{i+1}",result="未確認",note="確認待ち。")
                                for i in range(len(manifest["questions"]))])
         path = Path(t.TMP.name)/"review-test"
-        path.write_text(f"#!{sys.executable}\nmodel={model!r}\nversion={version!r}\npayload={payload!r}\n"+FAKE)
+        path.write_text(f"#!{sys.executable}\nmodel={model!r}\nversion={version!r}\ntrusted={trusted!r}\npayload={payload!r}\n"+FAKE)
         path.chmod(0o700)
         return str(path)
 
     def test_launch(self):
         run = self.copy("a")
         exe = self.example(run)
-        with patch.dict(os.environ, CLAUDE_EFFORT="extra", ANTHROPIC_DEFAULT_SONNET_MODEL="fixed"), \
+        with patch.dict(os.environ, CLAUDE_EFFORT="extra", ANTHROPIC_DEFAULT_SONNET_MODEL="fixed",
+                        PR_REVIEW_JEST_REPO=str(t.REPO)), \
              patch.object(preflight,"check",return_value=(exe,self.data())) as check, \
              patch("prreview.health.verify"):
             record = host.launch(run,2.5)
             with self.assertRaises(Problem):
                 host.launch(run,2.5)
             check.assert_called_once_with("claude")
+        self.assertIs(load(run/trial.RECEIPT)["jest_trusted"],False)
+        self.assertIs(record["condition"]["jest_trusted"],False)
         self.assertEqual(record["model"],MODEL)
         self.assertEqual(record["cli_version"],VERSION)
         self.assertEqual(record["thinking_tokens"],10)
@@ -103,6 +119,49 @@ class Trials(unittest.TestCase):
         self.assertEqual(record["split"],"complete")
         self.assertEqual(load(run/"budget.json")["measurement"]["tokens"]["all"]["total"],32)
         self.assertNotIn("do not save responses",(run/"budget.json").read_text())
+
+    def test_trusted_trial_is_bound_before_launch_and_path_is_not_logged(self):
+        run = self.copy("trusted")
+        repo = str(t.REPO.resolve())
+        exe = self.example(run, trusted=repo)
+        args = ["trial.py","sonnet",run.name,"--max-budget-usd","2.5","--jest-repo",repo]
+        with patch.object(preflight,"check",return_value=(exe,self.data())) as check, \
+             patch("prreview.health.verify"), patch.object(host, "run_dir",return_value=run):
+            with patch.object(sys, "argv",args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                host.main()
+            check.assert_not_called()
+            output = StringIO()
+            with patch.object(sys, "argv",args+["--approved"]), redirect_stdout(output):
+                self.assertEqual(host.main(),0)
+            check.assert_called_once_with("claude")
+        self.assertEqual(json.loads(output.getvalue())["model"], MODEL)
+        self.assertIs(load(run/trial.RECEIPT)["jest_trusted"],True)
+        self.assertIs(json.loads(output.getvalue())["condition"]["jest_trusted"],True)
+        for txt in (output.getvalue(), (run/trial.RECEIPT).read_text(), (run/"budget.json").read_text()):
+            self.assertNotIn(repo,txt)
+
+    def test_jest_trust_is_part_of_comparison(self):
+        normal = self.copy("regular")
+        trusted = self.copy("trusted")
+        with patch("prreview.health.verify"):
+            for run, repo in ((normal,None),(trusted,str(t.REPO.resolve()))):
+                exe = self.example(run, trusted=repo)
+                with patch.object(preflight, "check", return_value=(exe, self.data())):
+                    host.launch(run,2.5,repo)
+        with self.assertRaisesRegex(Problem, "合算"):
+            trial.compare([normal,trusted])
+
+    def test_unrelated_root_and_non_root_are_rejected_before_provider(self):
+        run = self.copy("mismatch")
+        other = Path(t.TMP.name)/"empty-repo"
+        subprocess.run(["git","init","-q",str(other)],check=True)
+        with patch.object(preflight,"check") as check, patch.object(host,"_invoke") as invoke:
+            for folder in (t.REPO/"src", other, other/"missing"):
+                with self.subTest(folder=folder), self.assertRaisesRegex(Problem,"--jest-repo"):
+                    host.launch(run,2.5,folder)
+            check.assert_not_called()
+            invoke.assert_not_called()
+        self.assertFalse((run/trial.RECEIPT).exists())
 
     def test_old_unknown_or_offline_never_launches(self):
         run = self.copy("b")

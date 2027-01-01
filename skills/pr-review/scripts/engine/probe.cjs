@@ -11,9 +11,53 @@ const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"
 const record = (x) => x !== null && typeof x === "object" && !Array.isArray(x)
 const identifier = (s) => typeof s === "string" && /^[$A-Z_a-z][$\w]*$/.test(s)
 const validName = (s) => !!s && s.length <= 1024 && !/[\\\x00-\x1f]/.test(s) && !s.startsWith("/")
-class Failure extends Error {}
-function check(ok, reason = "invalid input") {
-  if (!ok) throw new Failure(reason)
+// A failure may name what stopped the run. Without it the caller can only guess
+// which module, export or call to correct, and spends its retries blind.
+class Failure extends Error {
+  constructor(reason, detail) {
+    super(reason)
+    this.detail = detail
+  }
+}
+function check(ok, reason = "invalid input", detail) {
+  if (!ok) throw new Failure(reason, detail)
+}
+// Text from the review tree is data for the report. Keep it short and on one line.
+const clip = (x, limit = 200) => String(x).replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ").trim().slice(0, limit)
+
+// Names the target must export for this import or re-export to link. "*" is a namespace.
+function bindings(s) {
+  const names = []
+  if (ts.isImportDeclaration(s)) {
+    const clause = s.importClause
+    if (!clause) return names
+    if (clause.name) names.push("default")
+    const b = clause.namedBindings
+    if (b && ts.isNamespaceImport(b)) names.push("*")
+    if (b && ts.isNamedImports(b)) for (const e of b.elements) names.push((e.propertyName ?? e.name).text)
+  } else if (ts.isExportDeclaration(s)) {
+    const c = s.exportClause
+    if (c && ts.isNamedExports(c)) for (const e of c.elements) names.push((e.propertyName ?? e.name).text)
+    else names.push("*")
+  }
+  return names
+}
+// Report every unresolved import at once. One per attempt exhausts the script revisions.
+// A mock is keyed by the specifier as written, so collect the names per specifier.
+function unresolved() {
+  const seen = new Map()
+  return {
+    add(file, name, names) {
+      if (!seen.has(name)) seen.set(name, { name: clip(name), names: [], files: [], more: 0 })
+      const row = seen.get(name)
+      for (const n of names) if (!row.names.includes(n) && row.names.length < 16) row.names.push(clip(n, 60))
+      if (row.files.includes(clip(file))) return
+      if (row.files.length < 2) row.files.push(clip(file))
+      else row.more++
+    },
+    list: () => [...seen.values()].slice(0, 16),
+    get size() { return seen.size },
+  }
 }
 
 function declaration({ entry, files, symbol }) {
@@ -103,6 +147,7 @@ function graph(input) {
   const modules = new Map()
   const edges = new Map()
   const stubs = new Map()
+  const missing = unresolved()
   for (const [name, defs] of Object.entries(mocks)) {
     check(validName(name) && record(defs) && Object.keys(defs).length && Object.keys(defs).length <= 256)
     const id = ":stub" + stubs.size
@@ -141,10 +186,12 @@ function graph(input) {
       if (!s.moduleSpecifier) continue
       const name = s.moduleSpecifier.text
       const real = lookup(file, name)
-      if (needed.size && !real) continue
       const stub = stubs.get(name)
-      check(real || stub, "missing dependency")
-      check(!(real && stub), "mock masks source")
+      if (!real && !stub) {
+        missing.add(file, name, bindings(s))
+        continue
+      }
+      check(!(real && stub), "mock masks source", { masked: [{ name: clip(name), names: [], files: [clip(file)], more: 0 }] })
       if (stub) {
         const b = s.importClause?.namedBindings
         check(!(b && ts.isNamespaceImport(b)) && !ts.isExportDeclaration(s), "unsupported mock binding")
@@ -155,6 +202,8 @@ function graph(input) {
     }
   }
   compile(entry)
+  // The parent supplies the next layer first. Judge what stays unresolved on the complete graph.
+  if (!needed.size) check(!missing.size, "missing dependency", { missing: missing.list() })
   return { modules, edges, needed: [...needed] }
 }
 
@@ -334,9 +383,12 @@ async function main(action) {
     check(Buffer.byteLength(response) <= 256 * 1024, "output limit")
     process.stdout.write(response)
   } catch (e) {
-    process.stdout.write(JSON.stringify({ ok: false, error: e instanceof Failure ? e.message : "probe failed" }))
+    const known = e instanceof Failure
+    const response = { ok: false, error: known ? e.message : "probe failed" }
+    if (known && e.detail !== undefined) response.detail = e.detail
+    process.stdout.write(JSON.stringify(response))
   }
 }
 
 if (require.main === module) main(probe)
-module.exports = { main, check, record, resolver, graph, quickJS, run }
+module.exports = { main, check, record, resolver, graph, quickJS, run, bindings, unresolved, clip }

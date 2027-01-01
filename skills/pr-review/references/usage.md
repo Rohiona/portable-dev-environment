@@ -32,7 +32,7 @@
 
 - `--materials` は資料の読み取りから候補の提出まで。
 - `--scripts` は検証の準備・台本の作成・書き直し・結果の確認。検証中の資料の読み直しもここに含める。台本の本文だけを数えた値ではない。
-- `--other` は上記以外の対象作業。質問を出す前までを測る場合、質問とその回答は含めない。
+- `--other` は上記以外の対象作業。一覧の報告までを測る場合、その後のチャットでの相談や下書き作成は含めない。
 
 例は `pr-review usage ID --materials 4500/800 --scripts 1400/650 --other 0/0`。各値は `入力/出力`、合計しか分からない場合は整数1つにする。測れていない項目は省略する。確認したゼロだけを 0 と記録する。同じ値を再送しても加算しない。更新は各工程の累計を指定する。
 
@@ -42,11 +42,24 @@
 
 ## 資料と台本の自動集計
 
-- `traffic.materials` は `start --brief`、`start --focus`、`brief`、`focus`、`related`、`batch`、`context`、`read`、`history` が返した資料の回数と文字数。再取得を含む。画面での省略や、実際にモデルが読んだ範囲は分からない。
+- `traffic.materials` は `start --brief`、`start --focus`、`brief`、`focus`、`related`、`batch`、`context`、`graph`、`read`、`history` が返した資料の回数と文字数。順送りの `submit` や `resume` が返す次の資料と再取得も含む。画面での省略や、実際にモデルが読んだ範囲は分からない。
 - `traffic.plans` は `probe`、`ui-preview`、`compare-dry` ごとの台本提出回数と、読み取れた JSON を詰めて表した文字数。受け付けられなかった回数が `rejected`、そのうち JSON を取り込めなかった回数が `unreadable`。`probe --replay` は新規の提出に含めない。
 - `traffic.plans.probe.revisions` は同じ指摘の同じ版で、前回と異なる JSON を提出した回数。入力検査で拒否された台本も含む。同一内容の再送、キーの並べ替え、識別できない指摘、読み取れない JSON は数えない。指摘と結び付かない試行では書き直しを判定しない。
 - `traffic.from_start` が `false` の場合は計測を始める前の記録がない。自動集計の値は確認できた範囲に限る。これらの文字数・回数はトークンの実測と区別する。
 - `verification.probes` は検証記録が残る試行回数で、再実行も含む。`accepted_revisions` は受理した台本同士の変更回数。`budget` の進捗報告にはこの値を使う。
-- `verification.unconfirmed_count` と `unconfirmed` は現在有効な指摘のうち、最新の検証が未確認の件数と指摘 ID・理由。まだ検証していない指摘は `pending_count` と `pending` に分ける。未提出の候補・機械の問い・反証済みは含めない。旧形式や練習用の回で検証対象が定まらない場合、`verification` は `null`。
+- `verification.unconfirmed_count` と `unconfirmed` は現在有効な指摘のうち、最新の検証が未確認の件数と指摘 ID・理由。まだ検証していない指摘は `pending_count` と `pending` に分ける。未確認のうち、検証で結論が出ておらず本人の保留もない指摘は `unfinished_count` と `unfinished` に入る。理由を残した未確認の候補は、ほかの確認済みの候補の判断を妨げない。未提出の候補・機械の問い・反証済みは含めない。旧形式や練習用の回で検証対象が定まらない場合、`verification` は `null`。
 
 トークンの申告は回の `budget.json`、資料・台本の自動集計は `usage.json` に保存する。後者には台本の変更判定用のハッシュを保存し、本文やエラーの内容を複製しない。未確認の理由は検証記録から読み出す。
+
+## 一覧と照合する
+
+候補の確定後は `pr-review list ID --json` か `pr-review resume ID --json` で全件を読める。
+
+- `findings` は重複を除いた指摘と仕様の抜け。`counts.candidates` を、確認済み・未確認・反証済み・検証前・検証のない旧記録・練習の合計と照合する。`missing` に検証前の ID があれば `complete` は `false` になり、一覧を出力して終了コード 2 を返す。記録の不一致で一覧を取得できない場合も、件数を 0 と扱わない。
+- `questions` は機械の問いと回答。`findings` に対応する指摘 ID が並ぶ。問いの「未確認」と候補の検証結果の「未確認」は別に数える。
+- `omitted` は候補から外した項目。`questions` と `omitted` の項目が後から候補に戻った場合は `restored_to` に復帰先の ID が残る。現在の候補外の件数は `counts.excluded`。最上位の `excluded` は資料に収録されなかったファイル数を表す。
+- `aliases` は重複した提出の `key` と統合先の指摘 ID（`target`）。指摘の件数には足さない。
+
+## 検証手段の内訳
+
+`usage ID` の `traffic.plans.probe.methods` は入力した台本ごとの操作数と拒否数。拒否時も方式を数え、本文は保存しない。`--replay` を含む検証記録は `verification` で別に集計する。`jest_attempts` は Jest の台本が記録された件数、`jest_red` は指定した比較と実行経路を確認できた件数、`quickjs_fallbacks` は理由付きで QuickJS に切り替えた件数。いずれも試行数で、最終的な指摘数は `list ID` で確認する。

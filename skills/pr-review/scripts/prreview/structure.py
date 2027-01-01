@@ -217,4 +217,4 @@ def verify_group(run,info,tree,item,spec,proof):
     scope="、".join(refs) or "チーム合意は別途確認"
     note="。一部の検査範囲は未確認" if proof["warnings"] else ""
     prior = prior_counts(report, checked)
-    return "構造照合",f"{key} {label}の {g['family']}、増加分のうち{len(checked)}件を照合。{prior}。{scope}{note}。"
+    return ev.STRUCTURE,f"{key} {label}の {g['family']}、増加分のうち{len(checked)}件を照合。{prior}。{scope}{note}。"

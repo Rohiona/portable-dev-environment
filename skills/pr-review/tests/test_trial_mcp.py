@@ -70,17 +70,26 @@ class TrialMCP(unittest.TestCase):
 
     def test_manual_is_limited_to_review_references(self):
         with patch.object(mcp.subprocess, "run") as child:
-            for topic in ("verification", "screen", "structure", "submit"):
+            for topic in ("verification", "screen", "structure", "submit", "regression"):
                 answer = mcp.reply(self.run,call("manual",[topic]))
                 doc = ROOT.parent / "references" / (topic+".md")
                 self.assertEqual(answer["content"][0]["text"],doc.read_text())
-            for args in ([], ["setup"], [".."], ["../SKILL"], ["screen.md"], ["screen","submit"]):
+            for args in ([], ["setup"], ["improvement"], [".."], ["../SKILL"], ["screen.md"], ["screen","submit"]):
                 self.assertTrue(mcp.reply(self.run,call("manual",args))["isError"])
             self.assertTrue(mcp.reply(self.run,call("manual",["screen"],payload={}))["isError"])
             child.assert_not_called()
 
     def test_unavailable_actions_and_flags_are_not_spawned(self):
         rejected = [
+            call("probe",["chat-1","--jest-repo","."],payload={}),
+            call("tests",["chat-1","--jest-repo","."]),
+            call("ui-preview",["--item","chat-1","--jest-repo","."],payload={}),
+            call("ui-preview",["--item","not-an-item"],payload={}),
+            call("ui-preview",["--item","chat-1","--item","chat-2"],payload={}),
+            call("ui-preview",["--full","--item=chat-1"],payload={}),
+            call("probe",["chat-1","--jest-repo=other"],payload={}),
+            call("probe",["chat-1","--jest"],payload={}),
+            call("context",["I01/../other"]),call("context",["R"]),call("context",["V1x"]),
             call("start"),call("history"),call("usage"),call("answer"),call("resume"),
             call("next"),call("draft"),call("mark"),call("reopen"),call("verify"),
             call("budget",["pause","stop"]),call("budget",["status","--tokens","1"]),
@@ -105,6 +114,9 @@ class TrialMCP(unittest.TestCase):
             for row in (
                 call("brief",["--page","1","--budget","12000"]),
                 call("related",["P1","--index"]),call("context",["dry"]),
+                call("context",["extract"]),call("context",["E1"]),call("context",["ledger"]),
+                call("context",["index"]),call("context",["I01","--page","2"]),
+                call("context",["R100"]),call("context",["references"]),call("context",["V001"]),
                 call("batch",["--reuse","a"*24,"--page","2"]),
                 call("inspect",["問い1"]),call("inspect",["chat-1"]),
                 call("amend",["chat-1","--reason","理由"],payload={"brief":"修正"}),
@@ -121,6 +133,35 @@ class TrialMCP(unittest.TestCase):
                     self.assertEqual(args[0][4:],[spec["action"],"test",*spec["args"]])
                     self.assertEqual(kw["env"]["PR_REVIEW_RUNS"],str(self.folder))
                     self.assertEqual(json.loads(kw["input"]) if kw["input"] else None, spec.get("payload"))
+
+    def test_only_the_host_can_bind_local_dependencies(self):
+        repo = str(self.folder / "test repository")
+        response = subprocess.CompletedProcess([], 0, "ok", repo)
+        with patch.dict(os.environ, PR_REVIEW_JEST_REPO=repo), \
+             patch.object(mcp.subprocess,"run",return_value=response) as child:
+            for row in (
+                call("probe",["chat-1"],payload={"jest":{"target":"src/code.ts"}}),
+                call("probe",["chat-1","--replay"]),
+                call("ui-preview",["--item","chat-1","--full"],payload={}),
+            ):
+                with self.subTest(row=row):
+                    result = mcp.reply(self.run,row)
+                    self.assertFalse(result["isError"])
+                    self.assertNotIn(repo,result["content"][0]["text"])
+                    spec = row["params"]["arguments"]
+                    args,kw = child.call_args
+                    self.assertEqual(args[0][4:],[spec["action"],"test",*spec["args"],"--jest-repo",repo])
+                    self.assertNotIn(mcp.JEST_ENV,kw["env"])
+                    self.assertNotIn(repo,kw["input"])
+            mcp.reply(self.run,call("tests",["chat-1"]))
+            self.assertEqual(child.call_args.args[0][4:],["tests","test","chat-1"])
+            self.assertNotIn(mcp.JEST_ENV,child.call_args.kwargs["env"])
+            child.reset_mock()
+            self.assertTrue(mcp.reply(self.run,call("probe",["chat-1","--jest-repo","."],payload={}))["isError"])
+            child.assert_not_called()
+        with patch.dict(os.environ, PR_REVIEW_JEST_REPO="relative"), patch.object(mcp.subprocess,"run") as child:
+            self.assertTrue(mcp.reply(self.run,call("probe",["chat-1"],payload={}))["isError"])
+            child.assert_not_called()
 
     def test_approval_hold(self):
         def cross(*args, **kwargs):

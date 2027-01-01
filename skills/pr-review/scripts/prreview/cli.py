@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from . import __version__, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
+from . import __version__, results, improvements, dialogue as ui, prepare, intake, bundle, focus, evidence, budget, usage, meter
 from .core import (
     ROOT,
     RUNS,
@@ -11,6 +11,7 @@ from .core import (
     board,
     code_root,
     json_text,
+    lines,
     load,
     lock,
     require,
@@ -21,6 +22,7 @@ from .core import (
 from .snapshot import project_folder, git, rev, allowed
 from .projects import slug
 from .health import doctor, verify
+from . import sequence
 import re
 
 
@@ -46,15 +48,23 @@ def parser():
         action="store_true",
         help="PR の版が手元にないときだけ、GitHub から一時領域に取得",
     )
+    new.add_argument("--graph", action="store_true",
+                     help="LadybugDB から変更の要点と機械の問いを抽出する。詳細は必要時に取得")
+    new.add_argument("--impact", action="store_true",
+                     help="従来形式で変更前後の値の流れ・JSX の目次と8観点の確認資料を作る")
     new.add_argument("--new", action="store_true", help="同じ版でも、新しいレビューとして開始")
     style = new.add_mutually_exclusive_group()
     style.add_argument("--focus", action="store_true", help="分担用に共通の資料と担当一覧を表示")
-    style.add_argument("--brief", action="store_true", help="開始時にまとめて資料を表示")
+    style.add_argument("--brief", action="store_true", help="開始時に資料を提示。--graph は1件ずつ進む")
     new.add_argument("--budget", type=int, default=bundle.BUDGET, help="初期資料の1ページの概算量")
     sub.add_parser("demo", help="架空のデータで練習用の回を作成")
     sessions = sub.add_parser("sessions", help="保存したレビューの一覧")
     sessions.add_argument("--repo", help="リポジトリ名で絞り込む")
-    sub.add_parser("format", help="チャットから渡す報告の形式")
+    q = sub.add_parser("improvements", help="未確認の改善課題を回またはプロジェクトごとに表示")
+    q.add_argument("review", nargs="?", metavar="REVIEW")
+    q.add_argument("--repo", help="指定したリポジトリの保存済みの回をまとめて確認")
+    q.add_argument("--json", action="store_true", help="改善課題と検証段階ごとの件数をJSONで返す")
+    sub.add_parser("format", help="報告の形式。ID で保存した回の書式を選ぶ").add_argument("review", nargs="?")
     sub.add_parser("verify", help="ローカルで解析器と提出書式の動作を確認")
     sub.add_parser("doctor", help="依存関係と途中で切れた記録の点検")
 
@@ -63,9 +73,12 @@ def parser():
         q.add_argument("run", metavar="REVIEW")
         return q
 
+    q = command("libraries", "変更前後の外部ライブラリの設定と出力を手元の型宣言から調査")
+    q.add_argument("--repo", required=True, help="依存を導入済みの対象リポジトリ")
+    q.add_argument("--json", action="store_true")
     for name, help_text in (
-        ("brief", "概要・規約・確認点・全差分・書式を順にまとめて表示"),
-        ("focus", "共通の資料または P1 等の分担分を表示"),
+        ("brief", "現在の資料を表示。順送りでは回答を受理すると次に進む"),
+        ("focus", "分担用の共通資料または E1 等の担当分を表示"),
         ("related", "AST の関連箇所を抜粋。--index で参照元と定義の範囲を表示"),
         ("batch", "複数の検索と行取得をまとめて表示"),
     ):
@@ -80,12 +93,14 @@ def parser():
             q.add_argument("--index", action="store_true", help="位置の一覧を表示")
         if name == "batch":
             q.add_argument("--reuse", help="ページの続きに使う取得番号")
+    q = command("graph", "解析グラフを読み直し、資料と問いの一致を検査")
+    q.add_argument("--json", action="store_true", help="変更前後の件数・経路・問いと根拠を表示")
     q = command("context", "差分の束、関連箇所、機械の問い、仕様の確認")
     q.add_argument(
         "topic",
         nargs="?",
         default="overview",
-        help="overview / inventory / builds / ci / architecture / dry / guide / P1 … / claims / units / questions",
+        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / graph / contracts / extract / E1 / views / ledger / impact / G01 / index / I01 / R001 / references / V001 / guide / P1 … / claims / units / questions",
     )
     q.add_argument("--page", type=int, default=1)
     command("read", "変更前後の行を取り出す").add_argument(
@@ -96,7 +111,7 @@ def parser():
     q.add_argument("--repo", required=True)
     q = command("submit", "標準入力のJSONを検証して記録。再送可")
     mode = q.add_mutually_exclusive_group()
-    mode.add_argument("--part", help="担当した一束だけを提出。共通の about と確定は取りまとめ役が行う")
+    mode.add_argument("--part", help="指定した分担分だけを提出。共通の about と確定は取りまとめ役が行う")
     mode.add_argument(
         "--finish", action="store_true", help="受理・不足の検査・完了・状態確認をまとめる"
     )
@@ -121,18 +136,26 @@ def parser():
     q.add_argument("pair", help="context ID dry の D番号")
     q = command("ui-preview", "模擬画面で操作を試す。JSONを標準入力で指定")
     q.add_argument("--full", action="store_true", help="各操作での状態も表示")
+    command("tests", "指摘に関係する既存テストの候補と経路を表示").add_argument("item")
+    q.add_argument("--item", help="Jest の環境を確認した指摘ID")
+    q.add_argument("--jest-repo", metavar="DIR", help="Jest の固定依存を再確認する対象リポジトリ")
     q = command("probe", "固定した方法で問題条件と対照を再実行。台本のJSONは標準入力")
     q.add_argument("item")
+    q.add_argument("--jest-repo", metavar="DIR", help="内容を確認した信頼済みのテストを、指定したリポジトリのローカル依存で実行")
     q.add_argument("--replay", action="store_true", help="保存した台本を再使用")
     q = command("reopen", "本人の指示で反証済みの指摘を再調査へ戻す")
     q.add_argument("item")
     q.add_argument("--reason", required=True)
+    q = command("defer", "本人の指示で、検証で結論が出ていない指摘を未確認のまま保留にする")
+    q.add_argument("item")
+    q.add_argument("--reason", required=True)
     command("status", "抜けがないか確認")
-    command("resume", "中断したところから表示を再開")
+    for k in ("list", "resume"):
+        q = command(k, "指摘・候補外・重複・機械の問いを全件照合して一覧表示")
+        q.add_argument("--json", action="store_true", help="照合済みの一覧をJSONで返す")
     q = command("amend", "新しい事実で1件だけ訂正、または対象外の題を復帰。標準入力のJSONを使用")
     q.add_argument("item")
     q.add_argument("--reason", required=True)
-    command("list", "判断・未回答・未確認・対象外を一覧")
     command("stats", "時間・回答経路を集計")
     command("intro", "今回の変更と前提")
     q = command("next", "次の未回答を、経緯・影響・修正の手間と一緒に1件表示")
@@ -145,7 +168,8 @@ def parser():
         command(k, h).add_argument("item")
     actions = [*ui.ACTIONS, *board.ACT]
     for k, h in (
-        ("answer", "明示された表示番号にだけ回答を記録"),
+        ("choose", "本人が指定した確認済みの指摘IDだけに判断を記録"),
+        ("answer", "旧形式の表示番号への回答を記録"),
         ("change", "指摘IDを指定して変更"),
     ):
         q = command(k, h)
@@ -229,7 +253,9 @@ def _dispatch(args):
     if c == "verify":
         return verify()
     if c == "format":
-        return bundle.format_text()
+        return bundle.format_text(load(run_dir(args.review) / "input/plan.json") if args.review else None)
+    if c == "improvements":
+        return improvements.report(args.review, args.repo, args.json)
     if c == "sessions":
         return (
             "\n".join(
@@ -246,6 +272,13 @@ def _dispatch(args):
         if not reused:
             with lock(run / "review/.budget.lock"):
                 usage.begin(run)
+        if args.brief and not (run/"done.json").exists():
+            plan = load(run/"input/plan.json")
+            if sequence.ordered(plan):
+                with lock(run/"review/.budget.lock"), lock(run/"review/.lock"):
+                    result = sequence.present(run, plan, budget=args.budget, resume=reused)
+                    usage.material(run, result)
+                return run.name + "\n" + result
         if not reused and (args.focus or args.brief):
             result = (focus.render(run, None, 1, args.budget) if args.focus
                       else bundle.brief(run, budget=args.budget))
@@ -256,9 +289,20 @@ def _dispatch(args):
     if c == "demo":
         return ui.status(prepare.demo())
     run = run_dir(args.run)
+    if c == "libraries":
+        from . import libraries
+        data = libraries.collect(run, project_folder(args.repo))
+        return json_text(data).rstrip() if args.json else libraries.format_report(data)
+    if c in ("brief", "focus", "context", "submit", "resume"):
+        plan = load(run / "input/plan.json")
+        ordered = sequence.ordered(plan)
     if c == "brief":
+        if ordered:
+            with lock(run / "review/.lock"):
+                return sequence.present(run, plan, args.page, args.budget)
         return bundle.brief(run, args.page, args.budget)
     if c == "focus":
+        require(not ordered, "順送り中です。brief ID で現在の項目を取得してください。")
         return focus.render(run, args.part, args.page, args.budget)
     if c == "related":
         return bundle.related_page(run, args.part, args.index, args.page, args.budget)
@@ -270,7 +314,20 @@ def _dispatch(args):
             number=args.page,
             budget=args.budget,
         )
+    if c == "graph":
+        from . import graph
+        report = graph.verify(run)
+        return json_text(report).rstrip() if args.json else "\n".join(["解析資料と問いが一致しました。", *graph.describe(report)])
     if c == "context":
+        if ordered and not (run/"done.json").exists():
+            if args.topic in ("questions", "extract"):
+                raise Problem("順送り中です。brief ID で現在の項目を取得してください。")
+            if re.fullmatch("E[1-9][0-9]*", args.topic):
+                with lock(run / "review/.lock"):
+                    records = lines(run / "work.jsonl")
+                    step = sequence.pending(plan, records, run=run)
+                    require(args.topic == step or any(args.topic in r.get("reviews",{}) for r in records),
+                            "先のカードはまだ提示されていません。brief ID で続行してください。")
         return prepare.context(run, args.topic, args.page)
     if c == "compare-dry":
         from .dry import preview
@@ -278,9 +335,17 @@ def _dispatch(args):
     if c == "read":
         return "\n\n".join(f"{r}\n{prepare.read_range(run, r)}" for r in args.refs)
     with lock(run / "review/.lock"):
+        if (run / "done.json").exists() and c not in ("list", "resume", "status", "choose"):
+            intake.verify_receipt(run)
         if c == "ui-preview":
             from .screen import preview
-            return usage.plan(run, c, lambda spec: preview(run, spec, args.full))
+            from . import jest_policy
+
+            def check_ui(spec):
+                jest_policy.preview(run, spec, args.item, args.jest_repo)
+                return preview(run, spec, args.full)
+
+            return usage.plan(run, c, check_ui)
         if c == "history":
             return history(run, args.item, args.repo)
         if c == "status":
@@ -288,35 +353,56 @@ def _dispatch(args):
         if c == "submit":
             payload = intake.read_json()
             if args.finish:
+                if ordered and not (run/"done.json").exists():
+                    require(intake.current(run).get("stepPending") == sequence.schedule(plan)[-1],
+                            "途中の提出に --finish は使えません。今回の1件を submit ID に渡してください。")
                 return intake.submit_and_finish(run, payload) + "\n" + ui.status(run)
             result, bad = intake.submit(run, payload, part=args.part)
             if bad:
                 raise Problem("\n".join([result, *bad]))
+            if ordered:
+                next_item = sequence.present(run, plan, resume=True)
+                usage.material(run, next_item)
+                return result + "\n" + next_item
             return result if args.part else result + "\n" + ui.status(run)
         if c == "finish":
             intake.finish(run)
             return ui.status(run)
+        if c == "tests":
+            from . import test_targets
+            return test_targets.render(run, validated_board(run), args.item)
         if c == "evidence":
             return evidence.report(run, validated_board(run), args.item)
         if c == "probe":
             b = validated_board(run)
             if args.replay:
-                return evidence.record(run, b, args.item, replay=True)
+                return evidence.record(run, b, args.item, replay=True, jest_repo=args.jest_repo)
             return usage.plan(
-                run, c, lambda spec: evidence.record(run, b, args.item, spec),
+                run, c, lambda spec: evidence.record(run, b, args.item, spec, jest_repo=args.jest_repo),
                 item=b["X"].get(args.item),
             )
         if c == "reopen":
             require(args.reason.strip(), "理由を指定してください。")
             return evidence.record(run, validated_board(run), args.item, reopen=args.reason)
+        if c == "defer":
+            require(args.reason.strip(), "理由を指定してください。")
+            return evidence.record(run, validated_board(run), args.item, defer=args.reason)
         if c == "amend":
             return intake.amend(run, args.item, args.reason, intake.read_json())
-        if c == "resume":
-            return ui.resume(run)
+        if c in ("list", "resume"):
+            if c == "resume" and not args.json and not (run / "done.json").exists():
+                if ordered:
+                    next_item = sequence.present(run, plan, resume=True)
+                    usage.material(run, next_item)
+                    return next_item
+                return ui.status(run)
+            data = results.build(run)
+            args.missing = data["missing"]
+            return json_text(data).rstrip() if args.json else results.render(data)
         if c == "intro":
             return board.intro(validated_board(run))
-        if c == "list":
-            return ui.summary(run)
+        if c == "choose":
+            return ui.choose_item(run, args.target, args.action, args.words)
         if c == "next":
             return ui.present(run, args.item)
         if c == "more":
@@ -359,6 +445,9 @@ def main():
     try:
         require(not RUNS.is_relative_to(ROOT.parent), "保存先にはスキルの外のディレクトリを指定してください。")
         print(dispatch(args))
+        if getattr(args, "missing", []):
+            print("処理結果なし（検証前）　" + "、".join(args.missing), file=sys.stderr)
+            return 2
         return 0
     except (
         Problem,

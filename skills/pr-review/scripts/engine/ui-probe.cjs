@@ -6,12 +6,34 @@ const path = require("node:path")
 const { loadRuntime } = require("./ui-runtime.cjs")
 const ts = require("typescript")
 const { Scope } = require("quickjs-emscripten-core")
-const { check, main, quickJS, resolver, record } = require("./probe.cjs")
+const { check, main, quickJS, resolver, record, bindings, unresolved, clip } = require("./probe.cjs")
 const browser = require("./ui-browser.cjs")
 const dom = require("./ui-dom.cjs")
 const own = (o, key) => Object.hasOwn(o,key)
 const ident = name => typeof name==="string" && /^[$_a-zA-Z][\w$]*$/.test(name)
 const quote = x => JSON.stringify(x)
+
+// Only explicit members are definitions. Never traverse a literal value as a
+// mock, even if it contains a field named "kind". Paths must be unambiguous.
+const safeName = name => ident(name) && !["constructor","__proto__","prototype"].includes(name)
+const leafKinds = new Set(["value","return","request","stringify","children","error","throw","search","path"])
+function validateMock(name, def, budget, depth=0) {
+  check(safeName(name) && record(def),"invalid mock export")
+  check(depth<=4 && --budget.left>=0,"mock tree too large")
+  if(def.kind==="object" || def.kind==="factory"){
+    check(Object.keys(def).length===2 && record(def.members),"invalid mock members")
+    const children=Object.entries(def.members)
+    check(children.length>0 && children.length<=64,"invalid mock member count")
+    for(const [key,child] of children)validateMock(key,child,budget,depth+1)
+  }else if(def.kind==="prop"){
+    check(Object.keys(def).length===2 && safeName(def.key),"invalid mock prop")
+  }else if(def.kind==="identity" || def.kind==="deferred"){
+    check(Object.keys(def).length===1,"invalid mock options")
+  }else{
+    check(leafKinds.has(def.kind) && Object.keys(def).every(k=>["kind","value","when","otherwise"].includes(k)),
+      "invalid mock kind")
+  }
+}
 
 function graph(input) {
   const {entry, symbol="default", files, mocks={}, handlers=[], readers=[]}=input
@@ -19,12 +41,15 @@ function graph(input) {
   const modules=new Map(),edges=new Map(),used=new Set()
   const consumers=new Set([entry])
   const builtins=new Map()
+  // Internal module IDs mean nothing to the caller. Keep the name each one stands for.
+  const labels=new Map(), missing=unresolved(), incomplete=unresolved()
   for(const [name,global,ids] of [
     ["react","React","useState useEffect useLayoutEffect useRef useMemo useCallback useReducer useContext useId useTransition useSyncExternalStore useDeferredValue useInsertionEffect useImperativeHandle useDebugValue startTransition Children Component PureComponent StrictMode Suspense Fragment createContext createRef createElement cloneElement forwardRef memo lazy isValidElement"],
     ["react-dom","ReactDOM","flushSync createPortal"],
   ]) {
     const id=":builtin"+builtins.size
     builtins.set(name,id)
+    labels.set(id,name)
     modules.set(id,"const R=globalThis."+global+";export default R;export const {"+ids.split(" ").join(",")+"}=R;")
   }
   const mockKeys=Object.keys(mocks)
@@ -34,10 +59,11 @@ function graph(input) {
     check(record(mock) && Object.keys(mock).length<=64,"invalid mock")
     const id=":stub"+index
     builtins.set(key,id)
+    labels.set(id,"mock "+key)
     const lines=['import {make} from ":factory"']
+    const budget={left:256}
     for(const [i,[name,def]] of Object.entries(mock).entries()){
-      check(ident(name) && record(def) && !["constructor","__proto__","prototype"].includes(name),"invalid mock export")
-      check(["value","return","request","stringify","children","error","throw","search","path"].includes(def.kind),"invalid mock kind")
+      validateMock(name,def,budget)
       const encoded=quote([key,name,def])
       lines.push('const m'+i+'=make('+quote(encoded)+'); export {m'+i+' as '+name+'}')
     }
@@ -77,22 +103,43 @@ function graph(input) {
       const name=s.moduleSpecifier.text
       if (name==="react" || name==="react-dom") consumers.add(file)
       if(builtins.has(name)){
-        if(own(mocks,name))used.add(name)
+        if(own(mocks,name)){
+          used.add(name)
+          // A mock must define every name imported from it, or the whole graph fails to link.
+          const absent=bindings(s).filter(x=>x!=="*" && !own(mocks[name],x))
+          if(absent.length)incomplete.add(file,name,absent)
+        }
         links.set(name,builtins.get(name));continue
       }
       const dep=lookup(file,name)
-      if(!dep && needed.size)continue
-      check(dep,"missing dependency")
+      if(!dep){missing.add(file,name,bindings(s));continue}
       links.set(name,dep)
       if(own(files,dep))compile(dep)
       else needed.add(dep)
     }
   }
   for(const file of roots.values())compile(file)
-  if(needed.size)return {needed:[...needed]}
+  // How much each direct import of the entry pulls in so far. When the graph outgrows
+  // the limits, this shows which import to replace with a mock.
+  function fanout(){
+    const rows=[]
+    for(const [name,dep] of edges.get(entry)??[]){
+      if(dep.startsWith(":"))continue
+      const seen=new Set([dep]),queue=[dep]
+      while(queue.length){
+        for(const next of edges.get(queue.pop())?.values()??[])
+          if(!next.startsWith(":") && !seen.has(next)){seen.add(next);queue.push(next)}
+      }
+      rows.push({name:clip(name),files:seen.size})
+    }
+    return rows.sort((a,b)=>b.files-a.files).slice(0,8)
+  }
+  if(needed.size)return {needed:[...needed],fanout:fanout()}
+  check(!missing.size,"missing dependency",{missing:missing.list()})
+  check(!incomplete.size,"incomplete mock",{incomplete:incomplete.list()})
   const bundle=imports.join("\n")+"\nexport default ["+targets.map((_,i)=>"f"+i).join(",")+"];"
   edges.set(":root",roots)
-  return {modules,edges,bundle,mocked:[...used],consumers:[...consumers]}
+  return {modules,edges,bundle,mocked:[...used],consumers:[...consumers],labels}
 }
 
 // Created inside the guest. Keep control functions away from product modules.
@@ -109,8 +156,15 @@ function bootstrap(send, browser, dom, config) {
   }
   globalThis.console=Object.freeze({log:log("log"),warn:log("warn"),error:log("error"),info:log("info"),debug:log("debug")})
   globalThis.setImmediate=fn=>{if(jobs.length>100)throw Error("too many jobs");jobs.push(fn)}
-  globalThis.__uiMake=encoded=>{
-    const [mod,name,def]=parse(encoded)
+  // Build all functions inside QuickJS. The JSON boundary never carries
+  // executable source or host functions. Methods keep their identity on render.
+  function make(mod,name,def){
+    let members
+    if(def.kind==="object" || def.kind==="factory"){
+      members=Object.fromEntries(Object.entries(def.members).map(([key,child])=>
+        [key,make(mod,name+"."+key,child)]))
+      if(def.kind==="object")return members
+    }
     if(def.kind==="value")return def.value
     if(def.kind==="error")return class extends Error {}
     if(def.kind==="children")return props=>props.children??null
@@ -119,35 +173,77 @@ function bootstrap(send, browser, dom, config) {
     return (...args)=>{
       if(calls.length>300)throw Error("too many calls")
       calls.push({module:mod,name})
+      if(def.kind==="factory")return {...members}
+      if(def.kind==="identity")return args[0]
+      if(def.kind==="prop"){
+        if(args[0]==null || !Object.hasOwn(args[0],def.key))throw Error("missing mock prop: "+def.key)
+        return args[0][def.key]
+      }
       if(def.kind==="request")return web.request(args[0],args[1],"json")
+      if(def.kind==="deferred")return web.defer(mod,name)
       if(def.kind==="throw")throw Error("simulated failure")
       if(def.kind==="stringify")return stringify(args[0])
       if(Object.hasOwn(def,"when") && stringify(args[0])!==stringify(def.when))return def.otherwise??null
       return def.value
     }
   }
+  globalThis.__uiMake=encoded=>make(...parse(encoded))
   let root, functions
   const h=(...args)=>React.createElement(...args)
+  // Record only explicitly tagged props, inside the guest. Keep the function
+  // stable across renders, and the arguments as they were at call time.
+  const callbacks=Object.create(null), recorders=new Map()
+  let recorded=0, units=0, invalidRecording=false
+  function recorder(id){
+    if(typeof id!=="string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id) ||
+        ["constructor","prototype"].includes(id))throw Error("invalid callback name")
+    if(!recorders.has(id)){
+      if(recorders.size>=32)throw Error("too many callbacks")
+      const rows=callbacks[id]=[]
+      recorders.set(id,(...args)=>{
+        try{
+          const encoded=stringify(args,(_,v)=>{
+            if(["function","symbol","undefined","bigint"].includes(typeof v) ||
+                (typeof v==="number" && !Number.isFinite(v)))throw Error("non-JSON callback argument")
+            return v
+          })
+          if(++recorded>256 || (units+=encoded.length)>32768)throw Error("callback record limit")
+          rows.push(parse(encoded))
+        }catch(e){
+          invalidRecording=true
+          throw e
+        }
+      })
+    }
+    return recorders.get(id)
+  }
   const constants=new WeakMap()
-  function expand(obj){
+  function expand(obj,props=false){
     if(obj && typeof obj==="object"){
       if(constants.has(obj))return constants.get(obj)
-      if(!stringify(obj).includes('"$location"')){
+      const encoded=stringify(obj)
+      if(!encoded.includes('"$location"') && !(props && encoded.includes('"$callback"'))){
         constants.set(obj,obj)
         return obj
+      }
+      if(props && Object.hasOwn(obj,"$callback")){
+        if(Object.keys(obj).length!==1)throw Error("invalid callback marker")
+        return recorder(obj.$callback)
       }
       if(Object.keys(obj).length===1 && obj.$location) {
         if(!["pathname","search","href","hash"].includes(obj.$location))throw Error()
         return location[obj.$location]
       }
-      if(Array.isArray(obj))return obj.map(expand)
-      return Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,expand(v)]))
+      const result=Array.isArray(obj)?obj.map(v=>expand(v,props)):
+        Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,expand(v,props)]))
+      if(!encoded.includes('"$location"'))constants.set(obj,result)
+      return result
     }
     return obj
   }
   const redraw=()=>{
     const records=rest.instances || [rest.props||{}]
-    const components=records.map((props,i)=>h(functions[0],{...expand(props),key:(rest.remountOnPath?location.pathname:"")+"#"+i}))
+    const components=records.map((props,i)=>h(functions[0],{...expand(props,true),key:(rest.remountOnPath?location.pathname:"")+"#"+i}))
     const buttons=config.handlers.map((s,i)=>h("button",{key:"control"+i,id:s.id,
       onClick:()=>functions[i+1](...expand(s.args||[]))},s.label||""))
     root.render(h(React.Fragment,null,...components,...buttons))
@@ -167,7 +263,7 @@ function bootstrap(send, browser, dom, config) {
       const action=parse(encoded)
       ReactDOM.flushSync(()=>{
         switch(action.op){
-          case "click":case "input":view.dispatch(action.event);break
+          case "click":case "input":case "files":view.dispatch(action.event);break
           case "navigate":{
             let url=action.url
             if(action.reader!==undefined){
@@ -185,6 +281,9 @@ function bootstrap(send, browser, dom, config) {
           case "resolve":case "reject":
             if(!web.settle(action.index,action.op==="resolve",action.value,action.status))throw Error("missing request")
             break
+          case "resolveMock":case "rejectMock":
+            if(!web.settleMock(action.index,action.op==="resolveMock",action.value))throw Error("missing deferred mock")
+            break
           case "position":web.position(action.value);break
           case "render":if(action.props)rest.props=action.props;break
           default:throw Error("unknown step")
@@ -194,7 +293,8 @@ function bootstrap(send, browser, dom, config) {
     redraw(){ReactDOM.flushSync(redraw)},
     snapshot(){
       const readings=config.readers.map((s,i)=>functions[i+1+config.handlers.length](...expand(s.args||[])))
-      return stringify({...web.snapshot(),logs,calls,readings})
+      if(invalidRecording)throw Error("callback arguments could not be recorded")
+      return stringify({...web.snapshot(),logs,calls,readings,callbacks})
     },
     close(){ReactDOM.flushSync(()=>root.unmount());return stringify(logs)}
   }
@@ -208,19 +308,43 @@ function scene(qjs,input,linked,scenario,runtime) {
       const rt=scope.manage(qjs.newRuntime({memoryLimitBytes:96*1024*1024,maxStackSizeBytes:1024*1024,
         interruptHandler:()=>performance.now()>=deadline}))
       const vm=scope.manage(rt.newContext())
+      // What the guest threw, as data: its name and message, and the statement of
+      // the reviewed file it came from. Emitted line numbers differ from the source,
+      // so quote the statement instead of a number.
+      function describe(error){
+        let raw
+        try{raw=vm.dump(error)}catch{return undefined}
+        if(!record(raw))return {message:clip(raw,300)}
+        const name=id=>linked.labels.get(id)??id
+        const message=clip(raw.message??"",300).replace(/:(?:stub|builtin)\d+/g,name)
+        const detail={name:clip(raw.name??"Error",40),message}
+        for(const line of String(raw.stack??"").split("\n").slice(0,40)){
+          const at=/\(([^()]+):(\d+):\d+\)\s*$/.exec(line)
+          if(!at || !own(input.files,at[1]))continue
+          const text=linked.modules.get(at[1])?.split("\n")[at[2]-1]
+          detail.at={file:clip(at[1]),code:clip(text??"",160)}
+          break
+        }
+        return detail
+      }
       function take(r,why){
         if(r.error){
+          const detail=describe(r.error)
           scope.manage(r.error)
-          check(false,why)
+          check(false,why,detail && {thrown:detail})
         }
         return scope.manage(r.value)
       }
-      let failed=false
+      let failed=false, refused
       const send=scope.manage(vm.newFunction("exchange",(op,data)=>{
         try{
           check(vm.typeof(op)==="string" && vm.typeof(data)==="string")
           return vm.newString(ui.bridge(vm.getString(op),vm.getString(data)))
-        }catch{failed=true;return vm.newString("null")}
+        }catch(e){
+          // The first refused DOM operation explains every later symptom.
+          failed=true;refused??={op:clip(vm.typeof(op)==="string"?vm.getString(op):"",24),reason:clip(e?.message??"",120)}
+          return vm.newString("null")
+        }
       }))
       const setup=take(vm.evalCode("("+bootstrap.toString()+")"),"invalid bootstrap")
       const web=take(vm.evalCode("("+browser.toString()+")"),"invalid browser")
@@ -242,7 +366,8 @@ function scene(qjs,input,linked,scenario,runtime) {
         for(let i=0;i<100;i++){
           const result=rt.executePendingJobs(256)
           if(result.error){scope.manage(result.error);check(false,"task failed")}
-          check(!rt.hasPendingJob() && performance.now()<deadline && !failed,"pending task or DOM error")
+          check(!failed,"pending task or DOM error",{dom:refused})
+          check(!rt.hasPendingJob() && performance.now()<deadline,"pending task or DOM error")
           const active=call("flush")
           if(!vm.eq(active,vm.true) && !rt.hasPendingJob())return
         }
@@ -264,8 +389,9 @@ function scene(qjs,input,linked,scenario,runtime) {
         if(step){
           frameNo++
           const action={...step}
-          if(["click","input"].includes(step.op)){
-            try {action.event=ui.dispatch(step,scenario.hidden)}catch{check(false,"missing or invalid event target")}
+          if(["click","input","files"].includes(step.op)){
+            try {action.event=ui.dispatch(step,scenario.hidden)}
+            catch(e){check(false,"missing or invalid event target",{target:{selector:clip(step.selector,160),reason:clip(e?.message??"",120)}})}
           }
           call("step",scope.manage(vm.newString(quote(action))))
         }
@@ -274,12 +400,14 @@ function scene(qjs,input,linked,scenario,runtime) {
           call("redraw");drain()
         }
         const frame=JSON.parse(vm.getString(call("snapshot")))
-        check(!failed && !frame.unsupported.length,"unsupported browser behavior")
+        check(!failed && !frame.unsupported.length,"unsupported browser behavior",
+          {dom:refused,unsupported:frame.unsupported.slice(0,8).map(x=>clip(x,60))})
         frames.push({...frame,...ui.snapshot(scenario.hidden)})
       }
       const logs=JSON.parse(vm.getString(call("close")))
       drain()
-      check(!failed && logs.length===frames.at(-1).logs.length,"unmount failed or emitted diagnostics")
+      check(!failed && logs.length===frames.at(-1).logs.length,"unmount failed or emitted diagnostics",
+        {dom:refused,logs:logs.slice(frames.at(-1).logs.length,frames.at(-1).logs.length+3).map(x=>clip(x?.text,200))})
       return {frames,loaded,mocked:linked.mocked}
     })
   }finally{ui.close()}

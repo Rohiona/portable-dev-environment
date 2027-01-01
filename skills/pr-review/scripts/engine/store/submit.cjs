@@ -371,17 +371,23 @@ const submit = (a) => {
     const s = sha(b),
       key = str(f.key) || "無" + s.slice(0, 4)
     // Separate readers may use different keys for the exact same finding.
-    // Retain both links for their checks, but ask for a decision only once.
+    // Retain all check keys and store the canonical body once.
     const old = st.key.get(key)
     const duplicate = [...st.latest.values()].find(e =>
       e.sha === s && JSON.stringify(e.body) === JSON.stringify(b) && (!old || old.includes(e.id))
     )
     if (duplicate) {
-      if (!old) add({ t: "alias", key, id: duplicate.id, sha: s, time: t })
+      // An explicit retry of the original body also resolves a rejected correction.
+      const retry = STRICT && st.back.has(key)
+      if (!old || (retry && key !== duplicate.key))
+        add({ t: "alias", key, id: duplicate.id, sha: s, time: t })
+      else if (retry) add({ ...duplicate, time: t })
       same.push(key + "→" + duplicate.id)
       continue
     }
     const w = flaws(b)
+    if (STRICT && old && f.replace !== true)
+      w.push("受理済みの key です。訂正には replace=true、別件には別の key を使ってください。")
     if (w.length && (STRICT || !st.back.has(key))) {
       add({ t: "rejected", key, time: t, why: w, body: b, strict: STRICT })
       ng.push(`${key}（${w.join("。")}）`)

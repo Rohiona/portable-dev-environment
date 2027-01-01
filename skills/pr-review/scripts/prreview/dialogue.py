@@ -1,8 +1,10 @@
 """One user decision per displayed scope. Only explicit user actions reach the draft queue."""
 
-from . import evidence
+import re
+
+from . import evidence, improvements, results
 from .core import board, lines, log, Problem, require, store_dir, code_root, validated_board
-from .intake import current, FINDS
+from .intake import current, FINDS, verify_receipt
 from .prepare import describe
 from .snapshot import SENSITIVE
 
@@ -14,38 +16,12 @@ ACTIONS = {
     "hold": "保留",
 }
 ELIGIBLE = {ACTIONS[k] for k in ("fix", "ask", "tip")}
-NO = {"", "なし", "見つからない", None}
-SIZES = {
-    "コードは変えない": "0行",
-    "数行": "1〜9行",
-    "数十行": "10〜99行",
-    "それ以上": "100行以上",
-    "分からない": "未算定",
-    "足さなくてよい": "追加不要の見込み",
-}
 
 
 def action_code(action):
     v = ACTIONS.get(action, action)
     require(v in board.ACT, "fix / ask / tip / skip / hold から選んでください。")
     return v
-
-
-def invoice(b):
-    if b.get("fix") in NO:
-        return "修正案なし。手間は未算定"
-    size = b.get("size", "分からない")
-    if size == "コードは変えない":
-        return "文書のみ。コード変更なし"
-    files = {x.rsplit(":", 1)[0] for x in b.get("touch", [])}
-    return (
-        "実装"
-        + SIZES.get(size, size)
-        + ("・" + str(len(files)) + "ファイル" if files else "")
-        + "、テスト"
-        + SIZES.get(b.get("tests"), "未算定")
-        + "（見込み）"
-    )
 
 
 def first_text(item, view, related=0, *, comparison_missing=False):
@@ -61,7 +37,7 @@ def first_text(item, view, related=0, *, comparison_missing=False):
     seen = {head}
 
     def add(label, value):
-        if value not in NO and value not in seen:
+        if value not in results.NO and value not in seen:
             fields.append(label + "　" + value)
             seen.add(value)
 
@@ -70,7 +46,7 @@ def first_text(item, view, related=0, *, comparison_missing=False):
     # Older submissions contain free text. Only number steps explicitly separated
     # by the reviewer, so a quoted sentence or a code example stays intact.
     sequence = b.get("now") if item["kind"] == "抜け" else b.get("happens")
-    if sequence not in NO and sequence not in seen:
+    if sequence not in results.NO and sequence not in seen:
         steps = [s.strip() for s in sequence.split(" → ")]
         if len(steps) > 1 and all(steps):
             fields.append("起きる順番")
@@ -88,7 +64,7 @@ def first_text(item, view, related=0, *, comparison_missing=False):
     add("戻し方", b.get("recover"))
     add("未確認", b.get("unsure"))
     add("修正案", b.get("fix"))
-    fields.append("手間　" + invoice(b))
+    fields.append("手間　" + results.invoice(b))
     add("修正時の注意", b.get("risk"))
     if related:
         fields.append(
@@ -133,7 +109,7 @@ def current_view(v, records):
     if records is None:
         return True
     return all(
-        (row := records.get(x["id"])) and row["state"] not in evidence.BLOCKED
+        (row := records.get(x["id"])) and row["state"] in evidence.CONFIRMED
         and v.get("verification") == receipt(row)
         for x in v["ids"]
     )
@@ -146,7 +122,18 @@ def ready(b, records):
     pending = [x["id"] for _, x in candidates if x["id"] not in records]
     require(not pending, "先に全候補の事実確認が必要です。" + "、".join(pending[:12])
             + "　evidence で確認し、probe で検証してください。")
-    return [(q, x) for q, x in candidates if records[x["id"]]["state"] not in evidence.BLOCKED]
+    # All candidates have an attempt. Only positive evidence grants a view.
+    return [(q, x) for q, x in candidates if records[x["id"]]["state"] in evidence.CONFIRMED]
+
+
+def with_notice(run, b, records, text):
+    # Never persist a queue snapshot with a view. A later probe on another
+    # item must update the notice without invalidating this answer.
+    notice = improvements.notice(run, improvements.tasks(run, b, records))
+    if not notice:
+        return text
+    count = sum(evidence.state(records.get(x["id"])) in evidence.CONFIRMED for _, x in ordered(b))
+    return f"確認済み・未回答 {count}件　{notice}\n\n{text}"
 
 
 def remaining_observations(c):
@@ -166,29 +153,56 @@ def unresolved_groups(b, c):
 
 
 def status(run):
+    if (run / "done.json").exists():
+        verify_receipt(run)
     c = current(run)
     b = validated_board(run)
     answers = decisions(b)
     open_items = list(ordered(b))
     unresolved = unresolved_groups(b, c)
     held = sum(a["action"] == "保留" for a in answers.values())
+    excluded = sum(f"T{n}" not in c["restored"] for n, _ in enumerate(c["omitted"], 1))
+    records = proofs(run, b)
+    states = ([evidence.state(records.get(x["id"])) for _, x in open_items]
+              if records is not None else [])
+    # Unconfirmed and refuted items have neither an answer nor a question.
+    unanswered = len(open_items) - states.count(evidence.UNKNOWN) - states.count(evidence.REFUTED)
     result = [describe(run)]
+    if "reviews" in c:
+        counts = c["review_counts"]
+        reviewed = sum(counts.values())
+        total = reviewed + len(c["reviews"])
+        result.append(f"カード判定 {reviewed}/{total}件　論点 {counts.get('論点', 0)}件、"
+                      f"未確認 {counts.get('未確認', 0)}件、対象外 {counts.get('対象外', 0)}件、"
+                      f"設計相談 {c['consultations']}件。")
+    if "viewProgress" in c:
+        progress = c["viewProgress"]
+        result.append(f"9観点の記録 {progress['recorded']}/{progress['expected']}件　"
+                      f"うち未確認 {progress['outcomes'].get('未確認', 0)}件。")
     if not (run / "done.json").exists():
         result.append(
             "受付中。" + ("finish に進めます。" if c["ready"] else "まだ確認が必要です。")
         )
-        if not c["about"]:
+        if c.get("stepPending"):
+            result.append(f"次の対象 {c['stepPending']}　pr-review brief {run.name} で再表示。")
+        elif not c["about"]:
             result.append("未提出　変更の概要と前提")
         for key, label in (
             ("remaining", "未確認の差分"),
+            ("reviews", "未判定のカード"),
             ("questions", "未回答の問い"),
+            ("groups", "8観点が未提出の組"),
+            ("comparisons", "未判定の比較"),
             ("pending", "入力不備"),
         ):
-            if c[key]:
-                result.append(label + "　" + "、".join(c[key]))
+            if c.get(key):
+                if "stepPending" in c and key in ("reviews", "questions"):
+                    result.append(f"{label} {len(c[key])}件")
+                else:
+                    result.append(label + "　" + "、".join(c[key]))
     result.append(
-        f"未回答 {len(open_items)}件、保留 {held}件、判断済み {len(answers) - held}件、"
-        f"未確認の論点 {len(unresolved)}件、対象外の題 {len(remaining_observations(c))}件。"
+        f"未回答 {unanswered}件、保留 {held}件、判断済み {len(answers) - held}件、"
+        f"未確認の論点 {len(unresolved)}件、候補外 {excluded}件。"
     )
     if c["notes"]:
         result.append(
@@ -196,35 +210,40 @@ def status(run):
         )
     if b["stop"]:
         result.append("中断した担当があるため確認範囲は部分的です。")
-    records = proofs(run, b)
     if records is not None and (run / "done.json").exists():
-        states = [evidence.state(records.get(x["id"])) for _, x in open_items]
-        result.append(f"検証前 {states.count(evidence.PENDING)}件、未確認 {states.count(evidence.UNKNOWN)}件、"
+        stalled = sum(evidence.unfinished(records.get(x["id"])) for _, x in open_items)
+        result.append(f"検証前 {states.count(evidence.PENDING)}件、未確認 {states.count(evidence.UNKNOWN)}件"
+                      f"（うち検証で結論が出ていないもの {stalled}件）、"
                       f"反証済み {states.count(evidence.REFUTED)}件。evidence {run.name} で根拠を確認。")
+        tasks = improvements.tasks(run, b, records)
+        if tasks:
+            result.append(improvements.notice(run, tasks))
+        result.append(f"すべての結果と照合状況　pr-review list {run.name}")
     return "\n".join(result)
 
 
 def summary(run):
+    return results.render(results.build(run))
+
+
+def choose_item(run, target, action, words):
+    """Record one explicit choice, without creating a question or answering any peer."""
+    require(words.strip() and not SENSITIVE.search(words.encode()), "本人の発言を記録してください。")
+    result = results.build(run)
+    require(result["complete"], "まだ検証前の指摘があります。" + "、".join(result["missing"]))
+    item = next((r for r in result["findings"] if r["id"] == target), None)
+    require(item and item["category"] in (results.CONFIRMED, results.PRACTICE),
+            "確認済みの指摘IDを1件指定してください。未確認・反証済み・候補外は選べません。")
+    require(not item["decision"], "判断済みです。変更する場合は change を使ってください。")
     b = validated_board(run)
-    out = [status(run)]
+    q, x = choose(run, b, target)
+    shown = dict(id=target, sha=x["sha"], q=q["q"])
     records = proofs(run, b)
-    for q, x in ordered(b):
-        row = records.get(x["id"]) if records is not None else None
-        label = "未回答" if records is None else evidence.state(row)
-        extra = evidence.show(row).removeprefix(label) if row and label in evidence.BLOCKED else ""
-        out.append(f"{label}　{x['id']}　{x['題']}{extra}")
-    for i, x in decisions(b).items():
-        out.append(f"{x['action']}　{i}　{title(b, i)}")
-    c = current(run)
-    for q in unresolved_groups(b, c):
-        if q["代表"].removeprefix("chat:") not in c["notes"]:
-            out.append(f"要調査　{q['文']}")
-    for key, memo in c["notes"].items():
-        label = "要調査" if memo["status"] == "未確認" else memo["status"]
-        out.append(f"{label}　{key}　{memo['title']}　{memo['note']}")
-    for key, t in remaining_observations(c):
-        out.append(f"具体的な弊害を確認できず　{key}　{t}")
-    return "\n".join(out)
+    if records is not None:
+        shown["verification"] = receipt(records[target])
+    label = action_code(action)
+    board.save(store_dir(run), label, words, [shown], direct=True)
+    return f"{target} の判断を記録しました（{label}）。投稿はしていません。"
 
 
 def choose(run, b, target):
@@ -288,7 +307,7 @@ def present(run, target=None, *, more=False):
     v = board.next_view(base)
     records = proofs(run, b)
     row = records[i] if records is not None else None
-    others = sum(p["id"] != i and (records is None or records[p["id"]]["state"] not in evidence.BLOCKED)
+    others = sum(p["id"] != i and (records is None or records[p["id"]]["state"] in evidence.CONFIRMED)
                  for p in q["指摘"])
     if more:
         text = f"【{v}・{i}】\n" + detail_text(run, b, i)
@@ -324,7 +343,7 @@ def present(run, target=None, *, more=False):
     # One view binds to one ID. Only an explicit multi-view answer can cover more.
     a = {**q, "代表": i, "指摘": [x]}
     board.note_view(base, a, more, text=text, number=v, verification=receipt(row) if row else None)
-    return text
+    return with_notice(run, b, records, text)
 
 
 def later(run, view, note):
@@ -378,13 +397,19 @@ def compare(run, target):
 
 
 def inspect(run, i):
+    if i.startswith(("T", "問い")) and (run / "done.json").exists():
+        data = results.build(run)
+        rows = data["omitted" if i.startswith("T") else "questions"]
+        row = next((r for r in rows if r["id"] == i), None)
+        require(row, "指定のメモは未登録です。")
+        return results.note_text(row)
     if i.startswith(("T", "問い")):
         c = current(run)
         if i in c["notes"]:
             x = c["notes"][i]
             return f"【{i}・{x['status']}】{x['title']}\n{x['fact']}\n{x['note']}"
         remaining = dict(remaining_observations(c))
-        require(i in remaining, "指定のメモは未登録、または候補へ復帰済みです。")
+        require(i in remaining, "指定のメモは未登録です。")
         return f"【{i}・対象外】{remaining[i]}"
     b = validated_board(run)
     require(i in b["X"], "指摘IDがありません。")
@@ -397,16 +422,48 @@ def stats(run):
     confirmed = [a for a in b["answered"] if a["action"] != "保留"]
     s["現在の確定回答数"] = len({x["a"] for x in confirmed})
     s["現在の確定指摘数"] = sum(len(x["指摘"]) for x in confirmed)
-    s["未回答指摘数"] = len(list(ordered(b)))
+    remaining = list(ordered(b))
+    s["未回答指摘数"] = len(remaining)
     s["保留指摘数"] = sum(len(x["指摘"]) for x in b["answered"] if x["action"] == "保留")
     records = proofs(run, b)
     if records is not None:
         from collections import Counter
         states = Counter(evidence.state(records.get(i)) for i, x in b["X"].items() if x["kind"] in FINDS)
         s["検証状態"] = dict(states)
+        s["未回答指摘数"] = sum(
+            evidence.state(records.get(x["id"])) not in (evidence.UNKNOWN, evidence.REFUTED)
+            for _, x in remaining
+        )
+        s["未確認の改善課題数"] = len(improvements.tasks(run, b, records))
         s["検証情報"] = evidence.budget(run)
-    s["時間の範囲"] = "初回表示から記録まで。離席・調査時間を含む。"
+    s["時間の範囲"] = "旧形式の初回表示から記録まで。個別IDの指定は計時対象外。"
     return s
+
+
+def _inline(value):
+    """Fence literal values even when the assertion itself contains Markdown."""
+    text = str(value).replace("\n", "\\n").replace("\r", "\\r")
+    fence = "`" * (1 + max(map(len, re.findall(r"`+", text)), default=0))
+    if not text:
+        return '`""`'
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{padding}{text}{padding}{fence}"
+
+
+def _regression_request(case, plan):
+    basis = plan["basis"].removeprefix("repo/")
+    source = ("PR の説明（" + basis.split(":", 1)[1] + "行目）"
+              if plan["basis"].startswith("desc.md:") else _inline(basis))
+    test = _inline(case["name"])
+    if case["added"]:
+        request = f"この挙動を修正し、回帰テストに {test} のケースを追加していただけますか？"
+    else:
+        request = f"既存の {_inline(case['test'])} の {test} が通るよう、実装を修正していただけますか？"
+    return (
+        f"手元の Jest で再現しました（{_inline(plan['condition'].rstrip('。'))}）。"
+        f"{source}に基づく期待値は {_inline(case['expected'])} で、実際は {_inline(case['received'])} でした。"
+        + "\n" + request
+    )
 
 
 def selected(run):
@@ -420,7 +477,7 @@ def selected(run):
             continue
         body = b["X"][i]["body"]
         if records is not None:
-            require(i in records and records[i]["state"] not in evidence.BLOCKED
+            require(i in records and records[i]["state"] in evidence.CONFIRMED
                     and b["verified"].get(i) == receipt(records[i]), "検証記録が一致しません。")
         result[i] = dict(
             id=i,
@@ -438,6 +495,10 @@ def selected(run):
         )
         if records is not None:
             result[i]["verification"] = evidence.show(records[i])
+            case = results.regression(records[i])
+            if case and a["action"] == ACTIONS["fix"]:
+                summary = body.get("brief") or body["title"]
+                result[i]["suggested_draft"] = summary + "\n\n" + _regression_request(case, records[i]["plan"])
     return result
 
 
@@ -446,6 +507,13 @@ def put_draft(run, i, text):
     record = selected(run).get(i)
     require(record, "修正依頼・作者への確認・Tipsに選ばれた指摘だけ保存できます。")
     text = text.strip()
+    if text and "suggested_draft" in record:
+        # Keep the body written for the author. Re-saving the suggested lines
+        # or an already completed draft must not append a second request.
+        _, _, request = record["suggested_draft"].rpartition("\n\n")
+        missing = [line for line in request.splitlines() if line not in text]
+        if missing:
+            text += "\n\n" + "\n".join(missing)
     require(
         text and len(text) <= 3000 and not SENSITIVE.search(text.encode()),
         "文案が空、長すぎる、または機密値を含んでいます。",
@@ -470,23 +538,3 @@ def drafts(run):
         if "verification" in x:
             paragraphs.append("確認範囲　" + x["verification"])
     return "\n\n".join(paragraphs)
-
-
-def resume(run):
-    if not (run / "done.json").exists():
-        return status(run)
-    b = validated_board(run)
-    records = proofs(run, b)
-    remaining = {x["id"]: x["sha"] for _, x in ready(b, records)}
-    deferred = {(x["id"], x["sha"]) for x in lines(run / "later.jsonl")}
-    for v in reversed(list(board.views(store_dir(run)).values())):
-        if any((x["id"], x["sha"]) in deferred for x in v["ids"]):
-            continue
-        if (
-            v.get("mode") in ("brief", "detail")
-            and current_view(v, records)
-            and v.get("text")
-            and all(remaining.get(x["id"]) == x["sha"] for x in v["ids"])
-        ):
-            return v["text"]
-    return present(run)

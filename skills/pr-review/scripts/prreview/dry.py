@@ -194,6 +194,12 @@ def verify_pair(run,info,tree,item,spec,proof):
     matches=compare(run,tree,issue,peer,spec["cases"],proof)
     text=outcome(key,proof)
     if not matches and (intent!="difference" or item['body'].get('fix')!="なし"):
+        # Said to be interchangeable and observed otherwise: the check answered. A finding about
+        # the difference that still proposes direct replacement has to be corrected before it counts.
+        if intent!="difference":proof["outcome"]=ev.CONTRARY
         return ev.UNKNOWN,text+" 実害が差そのものなら amend で直接置換の案を外して再確認してください。"
-    if matches and intent=="difference":return ev.UNKNOWN,"指定された入力で差を確認できません。"
-    return "重複照合",text
+    if matches and intent=="difference":
+        # Both sides ran and agreed. The claimed difference was looked for and not seen.
+        proof["outcome"]=ev.NOT_SEEN
+        return ev.UNKNOWN,"指定された入力で差を確認できません。"
+    return ev.DUPLICATE,text

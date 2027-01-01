@@ -28,7 +28,7 @@
 |---|---|---|---|---|
 | `architecture-check` | スキル | TypeScript・JavaScript の依存・配置・責務を検査し、新しく増えた違反を調べる | Python 3.10 以上、Node.js 22.5 以上、npm、Git | なし |
 | `codex` | スキル | Codex CLI にコード生成・編集・レビューを任せる | `codex` | なし |
-| `pr-review` | スキルと CLI | PR やローカル差分の対話レビューとコメント案の保存 | Python 3.10 以上、Node.js 20 以上、npm、uv または pip、Git、rg、GitHub なら gh | [専用の導入手順](skills/pr-review/references/setup.md) を使う |
+| `pr-review` | スキルと CLI | 変更と関連箇所をたどり、9観点で確認した結果を一覧にする | CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git、rg、LadybugDB、GitHub なら gh | [専用の導入手順](skills/pr-review/references/setup.md)を使う |
 | `local-diff` | スキル | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出す | `node` | CLAUDE.md の「差分の URL」の節を入れると、ファイルを変えるたびに使われる |
 | `memory` | スキル | セッションをまたいで記録し、意味の近さで探す（SQLite + ChromaDB） | `uv`、`python3` | なし |
 | `pr-adr-comments` | スキル | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `gh` | なし |
@@ -53,7 +53,7 @@
 
 ### スキル
 
-`<repo>/skills/<名前>` を、`~/.claude/skills/<名前>` へシンボリックリンクする。
+`pr-review` は下記の専用手順で、選んだクライアントだけに登録する。その他のスキルは `<repo>/skills/<名前>` を `~/.claude/skills/<名前>` へシンボリックリンクする。
 
 - `~/.claude/skills` 自体をリンクにはしない。導入先に元からあるスキルと共存させるため。
 - リンクにするのは、`git pull` だけで導入先も新しくなるようにするため。導入先でスキルを直したときも、このリポジトリの差分に出る。
@@ -67,7 +67,7 @@ Codex も使う環境では、次のスキルを Codex が読む場所にもリ�
 | `worktree` | `~/.agents/skills/worktree` |
 | `pr-adr-comments` | `~/.codex/skills/pr-adr-comments` |
 
-`pr-review` を選んだら、リポジトリのルートで `python3 skills/pr-review/scripts/install.py --codex` を実行する。Claude Code にも入れるときは `--claude` を足す。依存ライブラリと `~/.local/bin/pr-review` のリンクも入る。レビューの記録とプロジェクト別の設定はリポジトリの外に置く。詳しくは[導入と移行](skills/pr-review/references/setup.md)を参照する。
+`pr-review` を選んだら、[導入と移行](skills/pr-review/references/setup.md)に従ってリポジトリのルートから導入する。まず `python3 -I -B skills/pr-review/scripts/install_graph.py` で LadybugDB を準備する。続けて `python3 skills/pr-review/scripts/install.py` に Claude Code なら `--claude`、Codex なら `--codex`、両方なら両方のフラグを付ける。どちらも標準ではキャッシュを使う。取得が必要な場合は、対象と取得先を説明して許可を得たコマンドにだけ `--allow-download` を付ける。
 
 `architecture-check` を選んだら、`<repo>/skills/architecture-check` で `npm ci --ignore-scripts --no-audit --no-fund` と `npm test` を実行する。全ワークツリーで共有する個人設定と基準はリポジトリの外に置く。[登録先の確認と書き込み保護の手順](skills/architecture-check/references/protection.md) に従う。自動で検査する場合は [コミット前と push 前の接続手順](skills/architecture-check/references/git-hooks.md) を参照する。未登録のリポジトリでは `--config` で個人用ファイルを指定できる。
 
@@ -239,6 +239,8 @@ mv ~/.zsh/git-completion.zsh ~/.zsh/_git
 
 ## 確かめる
 
+- `pr-review` を入れたら、リポジトリのルートで `~/.local/bin/pr-review doctor` の後に `python3 -B skills/pr-review/tests/test_graph_extraction.py` を実行する。基本環境の点検とグラフの保存・復元が両方成功したことを確認する。`skipped` の場合は[グラフの導入環境](skills/pr-review/references/graph-setup.md)を確認する。
+
 入れたものについてだけ、次を確かめる。
 
 - 作ったリンクが、すべて `<repo>` の中を指していること（`ls -l`）。
@@ -254,5 +256,6 @@ mv ~/.zsh/git-completion.zsh ~/.zsh/_git
 
 ## 更新するとき・外すとき
 
+- `pr-review` は、更新後に[依存関係の点検と更新](skills/pr-review/references/setup.md#依存関係の点検と更新)も行う。登録済みのリンクと過去のレビュー記録はそのまま使える。
 - **更新**：`<repo>` で `git pull` する。zsh の設定は、新しいターミナルを開くか `reloadzsh` で効く。新しく増えたスキル・hook・zsh の設定があれば、それだけを「進め方」と同じように 1 つずつ説明して、入れるかを聞く。
 - **外す**：外したいものを聞き、そのリンクだけを外す。このリポジトリを指すリンクの一覧は、`find ~/.claude ~/.agents ~/.codex -maxdepth 3 -type l -lname "<repo>/*"` で出せる。hook を外すときは settings.json の配線も、節を外すときは CLAUDE.md の該当の節も外すかを聞く。

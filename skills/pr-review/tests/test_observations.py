@@ -70,7 +70,7 @@ class ObservationTests(unittest.TestCase):
             checked=["P1"],
             about=cli.about(),
             omitted=[
-                "配色の好み",
+                dict(title="配色の好み", note="規約や要件にはない", refs=[]),
                 dict(
                     title="動きについてのメモ",
                     refs=["repo/src/items.ts:1"],
@@ -79,7 +79,7 @@ class ObservationTests(unittest.TestCase):
             ],
         )
         for change in (
-            {"refs": []},
+            {"refs": None},
             {"refs": ["repo/src/items.ts:99"]},
             {"note": "なし"},
             {"note": " "},
@@ -97,7 +97,7 @@ class ObservationTests(unittest.TestCase):
         )
         for bad in (
             {"note": "なし"},
-            {"refs": []},
+            {"refs": None},
             {"refs": ["repo/src/Screen.tsx:78"]},
             {"findings": ["missing"]},
         ):
@@ -125,7 +125,7 @@ class ObservationTests(unittest.TestCase):
         candidate.pop("key")
         cli.send("amend", key, "問い1", "--reason", "同時に表示される", stdin=candidate)
         cli.send("amend", key, "問い1", "--reason", "再送", stdin=candidate, result=2)
-        self.assertIn("対象外の題 1件", cli.send("status", key))
+        self.assertIn("候補外 2件", cli.send("status", key))
         cli.send("probe", key, "chat-1", stdin=dict(fact="見出しとPanelを併記", basis="repo/src/Screen.tsx:2"))
         self.assertIn("両方の見出し", cli.send("next", key))
         self.assertFalse(json.loads(cli.send("selected", key)))
@@ -143,7 +143,7 @@ class ObservationTests(unittest.TestCase):
             key,
             stdin={
                 "findings": [cli.finding()],
-                "omitted": [{"title": "確認先", "note": "資料がない", "refs": []}],
+                "omitted": [{"title": "確認先", "note": "資料がない", "refs": ["repo/unknown.ts:1"]}],
             },
             result=2,
         )
@@ -160,7 +160,7 @@ class ObservationTests(unittest.TestCase):
                 omitted=[
                     dict(title="同名", note="設定を確認する", refs=[f"repo/src/items.ts:{n}"])
                     for n in (1, 2)
-                ],
+                ] + [dict(title="確認先", note="資料がない", refs=[])],
             ),
         )
         cli.send("finish", key)

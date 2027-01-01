@@ -109,14 +109,18 @@ def load(run):  # 返り値：（問いにするもの, 出さないもの, 切�
         K = collections.defaultdict(list)
         R = {}
         C = {}
+        pending = set()
         for e in E:
             if e["t"] == "finding":
                 F[e["id"]] = e
                 e["id"] in K[e["key"]] or K[e["key"]].append(e["id"])
+                pending.discard(e["key"])
             elif e["t"] == "alias" and e["id"] in F:
                 K[e["key"]].append(e["id"])
+                pending.discard(e["key"])
             elif e["t"] == "rejected":
                 R[e["key"]] = e
+                pending.add(e["key"])
             elif e["t"] == "check":
                 C[e["id"]] = e
             elif e["t"] == "check-rejected":
@@ -140,7 +144,12 @@ def load(run):  # 返り値：（問いにするもの, 出さないもの, 切�
         ):  # 突き返したまま、書き直されなかったもの。書き直しと題がまるで違えば、別の話として残す
             t = set(words(e["body"].get("title", "")))
             new = [set(words(md(F[i]["body"]))) for i in K.get(k, []) if F[i]["time"] >= e["time"]]
-            if (new and e.get("strict")) or any(len(t & n) >= 0.5 * len(t) for n in new):
+            # A strict correction can be an alias of an older finding. The
+            # ordering of submissions for this key decides whether it was fixed.
+            corrected = k not in pending if e.get("strict") else any(
+                len(t & n) >= 0.5 * len(t) for n in new
+            )
+            if corrected:
                 off.append(
                     {"id": f"{w}-書き直し前-{k}", "kind": "書き直し前", "text": md(e["body"])}
                 )
@@ -586,6 +595,11 @@ def stats(run):
     ts = datetime.datetime.fromisoformat
     previous = {}
     for d in events:
+        if d["t"] == "decision" and d.get("direct"):
+            counts["答え"] += 1
+            counts["個別IDで指定"] += 1
+            counts["保留の回答"] += int(d["action"] == "保留")
+            continue
         if d["t"] != "decision" or not d.get("views"):
             continue
         used = {}
@@ -619,6 +633,7 @@ def stats(run):
         for n in (
             "答え",
             "保留の回答",
+            "個別IDで指定",
             "最初の説明だけ",
             "詳しい説明を見た",
             "調べ直した",

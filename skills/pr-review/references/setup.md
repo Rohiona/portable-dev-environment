@@ -1,15 +1,16 @@
-# 対話レビューの導入と移行
+# PRレビューの導入と移行
 
-macOS または Linux で Python 3.10 以上、Node.js 20 以上、npm、uv または pip、Git（`--no-lazy-fetch` 対応版）、ripgrep を用意する。GitHub の PR を読む場合は、閲覧できるアカウントで `gh` にログインする。ローカルの比較と練習に GitHub は不要。
+9観点のレビューには、[LadybugDB が対応する macOS または Linux](graph-setup.md#必要な環境) で CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git（`--no-lazy-fetch` 対応版）、ripgrep を用意する。CLI 単体は Python 3.10 以上で動く。GitHub の PR を読むときは `gh auth status` を確認し、ログイン済みのアカウントを使う。手元の比較と練習に GitHub は不要。
 
 ## 導入
 
-このツールを置いたチェックアウトのルートから実行する。
+このツールを置いたリポジトリのルートから実行する。グラフの導入、CLI とスキルの登録、動作確認の順に進める。例は Codex 用。
 
 ```sh
+python3 -I -B skills/pr-review/scripts/install_graph.py
 python3 skills/pr-review/scripts/install.py --codex
 ~/.local/bin/pr-review doctor
-~/.local/bin/pr-review demo
+python3 -B skills/pr-review/tests/test_graph_extraction.py
 ```
 
 - Claude Code にも使うなら `--claude` を加える。Claude Code だけの場合は `--claude` のみを指定する。実行中のアプリがスキルを読み直さない場合は新しいセッションを開く。
@@ -20,17 +21,35 @@ python3 skills/pr-review/scripts/install.py --codex
 - 別のチェックアウトに切り替えるときは移行先から同じコマンドを `--replace` 付きで実行し、リンクの切り替えを確認してから古いチェックアウトを片付ける。通常の更新はリンク先に反映される。
 - 依存を導入済みの環境でリンクだけを作る場合は `--offline` を加える。点検に失敗するとリンクの変更前に止まる。
 
+`doctor` は基本の依存と保存済みの記録を点検する。最後のテストで `OK` が表示され、`skipped` がなければグラフへの保存・復元も確認できた。Python の版や OpenSSL の読み込みで止まった場合は [LadybugDB の準備](graph-setup.md)を参照する。
+
+### 初回にキャッシュが足りない場合
+
+標準の導入は通信せずに手元の依存とキャッシュを使う。初めての端末でキャッシュが足りない場合は表示されたパッケージ名・固定版・取得元と必要な理由を確認する。GitHub の認証は不要。本人がダウンロードを許可したコマンドにだけ `--allow-download` を付けて再実行し、上記の点検まで進める。
+
+```sh
+# LadybugDB が不足した場合
+python3 -I -B skills/pr-review/scripts/install_graph.py --allow-download
+# 基本の依存が不足した場合。登録先は最初と同じものを選ぶ
+python3 skills/pr-review/scripts/install.py --codex --allow-download
+```
+
+Python の配布ファイルを持ち込む場合は、対象の環境・固定版に合う wheel を `skills/pr-review/.deps/wheels/` に置く。オフライン導入では、そのパッケージの wheel があればローカルのファイルを使い、ハッシュを確認する。npm の依存には別途 npm のキャッシュが必要。
+
 ## 依存関係の点検と更新
 
-`skills/pr-review/scripts/pr-review verify` で、保存済みのレビューを開かずにローカルの依存と動作を点検できる。更新で依存が増えた場合や、未導入・版違いを指摘された場合は、このツールのチェックアウトのルートから次を実行する。
+`git pull --ff-only` で更新したら、このツールのリポジトリのルートで次を実行する。旧版から初めて9観点のレビューに切り替える場合も同じ。登録済みのリンクやレビュー記録は維持される。
 
 ```sh
 python3 skills/pr-review/scripts/install.py --deps-only
+python3 -I -B skills/pr-review/scripts/install_graph.py
+~/.local/bin/pr-review --version
+python3 -B skills/pr-review/tests/test_graph_extraction.py
 ```
 
 導入済みの固定版が揃っていれば `verify` だけを行う。不足があればオフラインでキャッシュを使う。画面検証用に React・React DOM・jsdom も含む。pip を使う場合は `skills/pr-review/.deps/wheels/` に固定ハッシュの Lark wheel を置ける。導入時のスクリプトは実行しない。登録先のリンクやレビュー対象のリポジトリは変更しない。
 
-キャッシュ不足時は表示されたパッケージ名・固定版・取得元と必要な理由を本人に示し、ダウンロードしてよいか確認する。対象はこのツール自身の固定依存に限る。了承がある場合だけ `python3 skills/pr-review/scripts/install.py --deps-only --allow-download` を使う。登録時も同じく許可は今回の実行だけに適用する。承認を得る前に npm や pip で個別に取得しない。`--offline` は従来どおり導入済みの依存の点検とリンクの登録だけを行う。
+キャッシュが足りなければ[初回と同じ手順](#初回にキャッシュが足りない場合)で許可を確認する。基本の依存だけを更新するときは `python3 skills/pr-review/scripts/install.py --deps-only --allow-download` を使う。
 
 ### 画面の検証で React 18.2.0 が必要な場合
 
@@ -40,11 +59,11 @@ python3 skills/pr-review/scripts/install.py --deps-only
 
 ## 試す
 
-`demo` は架空の指摘を2件作る。表示された ID を使い、`pr-review next ID` で1件を読み、`pr-review compare ID 指摘ID` で関連する候補を確認できる。`pr-review sessions` で一覧、`pr-review resume ID` で前回の表示に戻る。コメントは利用者が選択した分だけ下書きにする。投稿機能はない。
+`demo` は架空の指摘で練習用の回を作る。表示された ID を使い、`pr-review list ID` で全件と検算結果を読み、気になる項目を `pr-review inspect ID 指摘ID` で確認できる。`pr-review sessions` で過去の回を探し、`pr-review resume ID` で確定前の進捗または確定後の一覧に戻る。どちらの表示でも本人の判断は登録されない。投稿機能はない。
 
 ```sh
-pr-review start --repo . --base main --head HEAD --brief
-pr-review start --repo ./path/to/repository --pr 42 --brief
+pr-review start --graph --repo . --base main --head HEAD --brief
+pr-review start --graph --repo ./path/to/repository --pr 42 --brief
 ```
 
 ローカルの比較にはコミット済みの2版を使う。`--repo` が英数字から始まる単独の名前なら `~/Projects` 直下から探す。相対パスには `./` を付ける。既定で保存済みの同じ版は再開する。更新後の解析器で作り直す場合は `--new` を加える。手元の履歴が足りない PR は `--fetch` を明示すると一時領域で取得する。
@@ -55,7 +74,7 @@ TypeScript の関連コードは初期資料に収まる範囲で抜粋する。
 
 DRYの候補検出と実行比較はこのスキルの依存だけで使える。登録済みのアーキテクチャ検査を併用する場合は、同じチェックアウトの [architecture-check](../../architecture-check/SKILL.md) と、そこに固定された依存も必要。未導入の場合はそのディレクトリで `npm ci --ignore-scripts --no-audit --no-fund` を実行する。登録設定、Gitフック、保存済みの基準はこの操作では変わらない。
 
-チーム規約に基づくレビュー専用の追加規則は [構造と重複の照合](structure.md) を参照する。解析器を更新しても過去の回答と証拠は元の回に残る。新方式での比較には `start --new` を使う。
+チーム規約に基づくレビュー専用の追加規則は [構造と重複の照合](structure.md) を参照する。解析器を更新しても過去の判断と証拠は元の回に残る。旧版の記録は検証の有無を区別し、候補外の題しかないものには「理由の記録なし」と示す。抽出結果を順に提示する新しい回を準備するには `start --graph --new` を使う。JSX の比較先や根拠は [比較目次の読み方](jsx-index.md) で確認できる。
 
 ## この端末だけに置くデータ
 

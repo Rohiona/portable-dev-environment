@@ -24,7 +24,7 @@ from .core import (
     stamp,
 )
 from .snapshot import resolve_source, snapshot, allowed, inventory_overview, inventory_report, project_folder
-from . import projects, store_docs, related, builds, ci, structure, dry, __version__
+from . import axes, jsx_index, slicing, projects, store_docs, related, builds, ci, structure, dry, __version__
 
 PART = re.compile(r"(?m)^diff --git ")
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -91,6 +91,10 @@ def terraform_json(root):
     return json.loads(run_child(cmd, cwd=ROOT, env=node_env(), seconds=25))
 
 
+def large_diff(root, files):
+    return len(files) > 180 or (root / "diff.txt").stat().st_size > 1_500_000
+
+
 def machine(root, files, project=""):
     repo = root / "repo"
     dirs = sorted(
@@ -108,12 +112,12 @@ def machine(root, files, project=""):
     dirs = dirs or ["src"]
     problems = []
     # Very large changes always retain complete file packets, even without AST hints.
-    large = len(files) > 180 or (root / "diff.txt").stat().st_size > 1_500_000
+    large = large_diff(root, files)
     work = {"claims": ("parts/claims.cjs", [root / "desc.md", root / "diff.txt"])}
     if not large and any(f[0].endswith(TS) for f in files):
         work.update(
-            parts=("parts/parts2.cjs", [repo, root / "diff.txt", "--observations"]),
-            guards=("parts/ts-guards.cjs", [repo, root / "diff.txt"]),
+            parts=("parts/parts2.cjs", [repo, root / "diff.txt", "--observations", root / "before"]),
+            guards=("parts/ts-guards.cjs", [repo, root / "diff.txt", root / "before"]),
             questions=("ask2/ask2.cjs", [repo, root / "diff.txt", "--json"]),
         )
         if workspace:
@@ -121,6 +125,10 @@ def machine(root, files, project=""):
     elif large:
         problems.append(
             "変更量が大きいため関数の分割と機械の問いは省略。差分の束を順に確認してください。"
+        )
+    if not large and sum(f[0].endswith(".json") for f in files) >= 2:
+        work["translations"] = (
+            "parts/translation-observations.cjs", [repo, root / "before", root / "diff.txt"]
         )
     results = {}
     with ThreadPoolExecutor(3) as pool:
@@ -142,7 +150,15 @@ def machine(root, files, project=""):
     tf = results.get("Terraform", {})
     fire = results.get("Firestore", {})
     guards = results.get("guards", {})
+    # Callers of one function compared with each other. Kept apart from the
+    # guard questions: it has no earlier agreement to measure against.
+    returns = guards.get("returns", {})
+    slicing.attach(returns)
     focus = list(parts.get("observations", []))
+    translations = results.get("translations", {})
+    for extra in (returns, translations):
+        focus.extend(dict(q, focus=True) for q in extra.get("questions", []))
+        problems.extend(extra.get("warnings", []))
     problems.extend(parts.get("warnings", []))
     try:
         focus.extend(store_docs.questions(repo, fire.get("stores", [])))
@@ -162,10 +178,12 @@ def machine(root, files, project=""):
         dry=candidate_data,
         **({"terraform": tf["metrics"]} if tf else {}),
         **({"ts_guards": guards["metrics"]} if guards else {}),
+        **({"slices": returns["slices"]} if returns.get("slices") else {}),
+        **({"return_use": returns["metrics"]} if returns.get("metrics") else {}),
     )
 
 
-def packets(root, meta, *, tracked=None, project_root=None):
+def packets(root, meta, *, tracked=None, project_root=None, impact=False, graph=False, delivery='ordered'):
     patch = (root / "diff.patch").read_text(encoding="utf8")
     files = numbered(patch, meta["changed"])
     atomic(root / "diff.txt", "\n".join(t[3] for t in files) + "\n")
@@ -213,6 +231,19 @@ def packets(root, meta, *, tracked=None, project_root=None):
     except (Problem, KeyError, TypeError, ValueError, OSError):
         result["related"] = []
         result["warnings"].append("関連箇所を準備できません。差分と batch で確認してください。")
+    if impact or graph:
+        facts = {} if graph else None
+        result["impact"] = axes.analyze(root, files, large=large_diff(root, files), facts=facts)
+        if warning := result["impact"].get("warning"):
+            result["warnings"].append(warning)
+    if graph:
+        from . import dry_shapes
+        from .graph import build
+        from .change_ranges import ranges
+        changes = ranges(files)
+        if not result["impact"].get("warning"):
+            dry_shapes.analyze(root, changes, result)
+        result = build(root, result, facts, changes, delivery=delivery)
     atomic(root / "plan.json", result)
     return result
 
@@ -240,6 +271,9 @@ def materialize(root, info, plan):
                 "architecture.json", "dry.json",
             )},
         )
+    if "graph" in plan:
+        from .graph import DB
+        info["graph_sha256"] = digest((inputs / DB).read_bytes())
     atomic(root / "source.json", info)
 
 
@@ -261,10 +295,25 @@ def all_runs():
 def start(args):
     RUNS.mkdir(mode=0o700, parents=True, exist_ok=True)
     with resolve_source(args) as (repo, info):
-        identity = digest(json.dumps(info, ensure_ascii=False, sort_keys=True).encode())
+        graph = getattr(args, "graph", False)
+        impact = graph or getattr(args, "impact", False)
+        delivery = "split" if getattr(args,"focus",False) else "ordered"
+        # A prior run without the group ledger cannot satisfy this reading plan.
+        options = dict(info, impact=2) if impact else info
+        if graph:
+            from .graph import SCHEMA
+            options.update(graph=SCHEMA, delivery=delivery)
+        identity = digest(json.dumps(options,
+                                     ensure_ascii=False, sort_keys=True).encode())
 
         def previous():
-            return next((p for p, m in all_runs() if m.get("identity") == identity), None)
+            for path, saved in all_runs():
+                if saved.get("identity") == identity:
+                    if graph:
+                        from .graph import check_file
+                        check_file(path, saved)
+                    return path
+            return None
 
         if not args.new and (old := previous()):
             return old, True
@@ -277,7 +326,7 @@ def start(args):
             tracked = {}
             meta = snapshot(repo, info, inp, tracked=tracked)
             project_root = project_folder(args.repo) if args.fetch else repo
-            plan = packets(inp, meta, tracked=tracked, project_root=project_root)
+            plan = packets(inp, meta, tracked=tracked, project_root=project_root, impact=impact, graph=graph, delivery=delivery)
             materialize(path, {**meta, "identity": identity}, plan)
             with lock(RUNS / ".sessions"):
                 if not args.new and (old := previous()):
@@ -300,11 +349,20 @@ def describe(run):
     if info.get("demo"):
         return f"{run.name}　練習用です。ほかの記録への書き込みはありません。"
     plan = load(run / "input/plan.json")
+    if "extraction" in plan and "graph" in plan:
+        from . import extraction
+        return extraction.describe(run, info, plan)
     s = [
         f"{run.name}　{info.get('project', '')}　{info['title']}",
         f"対象 {info['base'][:9]} → {info['head'][:9]}",
         f"変更 {info['nfiles']} ファイル、差分 {info['npackets']} 束、関数など {len(plan['units'])} 件、説明中の約束 {len(plan['claims'])} 件、機械からの問い {info['nchecks']} 件。",
     ]
+    if "graph" in plan:
+        s.append(f"解析グラフの照合は graph {run.name}。")
+    if "impact" in plan:
+        if jsx := plan["impact"].get("jsx"):
+            s.append(jsx_index.overview(jsx) + f" 目次は context {run.name} index。")
+        s.append(axes.overview(plan["impact"]) + f" 詳細は context {run.name} impact。")
     if g := plan.get("guide"):
         s.append(f"{g['project']}　対象版の資料は context {run.name} guide で確認できます。")
         if g["missing"]:
@@ -323,6 +381,13 @@ def describe(run):
             f"TypeScript　比較できた判定 {guard['consensus']}か所、"
             f"異なる扱い {guard['sites']}か所（{guard['questions']}問）。"
         )
+    if uses := plan.get("return_use"):
+        s.append(
+            f"戻り値　解析対象の関数 {uses['functions']}件、"
+            f"分岐・結果の差 {uses['questions']}問（値の組 {uses['pairs']}）。"
+        )
+    if plan.get("slices"):
+        s.append(slicing.overview(plan, run.name))
     if tf := plan.get("terraform"):
         coverage = ""
         if "candidates" in tf:
@@ -363,7 +428,8 @@ def context(run, topic, page_no):
 
 
 def question_text(i, q):
-    return f"問い{i}　{q['title']}\n{q['fact']}\n{q['ask']}"
+    trail = "".join("\n" + step for step in q.get("trail", []))
+    return f"問い{i}　{q['title']}\n{q['fact']}{trail}\n{q['ask']}"
 
 
 def unit_line(x):
@@ -374,14 +440,36 @@ def context_text(run, topic, plan=None):
     root = run / "input"
     if plan is None:
         plan = load(root / "plan.json")
+    if "extraction" in plan:
+        from . import extraction, graph, nine
+        if topic == "views":
+            return nine.details(run,plan)
+        if topic in ("extract", "overview", "graph", "questions") or re.fullmatch("E[1-9][0-9]*",topic):
+            graph.check_plan(run, plan)
+        if topic == "extract" or re.fullmatch("E[1-9][0-9]*",topic):
+            if nine.enabled(plan):
+                cards = plan["extraction"]["cards"]
+                if topic == "extract":
+                    return "\n\n".join(extraction.text(plan["extraction"],c['id']) + nine.prompt(plan,c['id'])
+                                        for c in cards) or "抽出対象なし"
+                return extraction.text(plan["extraction"], topic) + nine.prompt(plan,topic)
+            return extraction.text(plan["extraction"], topic)
+        if topic == "ledger":
+            return extraction.ledger_text(graph.expand(run))
+        if topic in ("units", "index", "references", "impact", "contracts", "slices") or re.fullmatch("[GIRSV][0-9]+",topic):
+            if "impact" not in plan:
+                plan = graph.expand(run)
+            if topic in ("index","impact"):
+                return extraction.legacy_index(run, plan, topic)
     if topic == "overview":
         s = [
             describe(run),
             "PRの説明（ここからは資料）",
             (root / "desc.md").read_text(),
-            "差分の束",
         ]
-        s.extend(f"{x['id']}  " + ", ".join(x["files"]) for x in plan["packets"])
+        if "extraction" not in plan:
+            s.append("差分の束")
+            s.extend(f"{x['id']}  " + ", ".join(x["files"]) for x in plan["packets"])
     elif topic == "guide":
         s = [projects.guide_text(plan.get("guide"), root / "repo")]
     elif topic == "inventory":
@@ -394,8 +482,25 @@ def context_text(run, topic, plan=None):
         s = [structure.report(root)]
     elif topic == "dry":
         s = [dry.report(root)]
+        if "dryShapes" in plan.get("extraction", {}).get("coverage", {}):
+            from . import dry_shapes
+            full = plan if "impact" in plan else graph.expand(run)
+            s.extend(dry_shapes.details(full["impact"]))
+    elif topic == "slices" or re.fullmatch(r"S[1-9][0-9]*", topic):
+        s = slicing.report(plan, topic)
+    elif topic in ("index", "references") or re.fullmatch("[IRV][0-9]+", topic):
+        s = jsx_index.context(run, plan.get("impact", {}).get("jsx"), topic)
+    elif topic == "contracts":
+        from . import contract_report
+        s = list(contract_report.details(plan.get("graph", {}).get("contracts")))
+    elif topic == "graph":
+        from .graph import describe as graph_summary
+        s = graph_summary(plan.get("graph"))
+    elif topic == "impact" or re.fullmatch("G[0-9]+", topic):
+        s = axes.context(run, plan.get("impact"), topic)
     elif topic == "questions":
-        s = [question_text(i, q) for i, q in enumerate(plan["questions"], 1)]
+        from . import nine
+        s = [question_text(i,q)+nine.prompt(plan, f"問い{i}") for i,q in enumerate(plan["questions"],1)]
     elif topic == "claims":
         s = [f"{x['n']}. {x['src']}　{x['text']}" for x in plan["claims"]]
     elif topic == "units":
@@ -407,7 +512,7 @@ def context_text(run, topic, plan=None):
             (root / "packets" / (topic + ".txt")).read_text(),
         ]
     else:
-        raise Problem("overview, inventory, builds, ci, architecture, dry, guide, questions, claims, units または P1 等を指定してください。")
+        raise Problem("overview, inventory, builds, ci, architecture, dry, slices, S1, graph, contracts, extract, E1, views, ledger, impact, G01, index, I01, R001, references, V001, guide, questions, claims, units または P1 等を指定してください。")
     return "\n".join(s) or "該当なし"
 
 

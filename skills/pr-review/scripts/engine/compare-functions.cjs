@@ -3,7 +3,7 @@
 // Execute two declaration slices, never the surrounding application. TypeScript
 // resolves lexical bindings in memory. Only probe.cjs executes guest code.
 const ts = require("typescript")
-const { main, check, record, resolver, graph, quickJS, run } = require("./probe.cjs")
+const { main, check, record, resolver, graph, quickJS, run, clip } = require("./probe.cjs")
 
 const isFunction = (n) => n && (ts.isFunctionExpression(n) || ts.isArrowFunction(n))
 const isConst = (list) => (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
@@ -88,7 +88,8 @@ function slice(spec, moduleFor, { lookup, needed }) {
     const name = ts.isImportClause(item) ? "default" : (item.propertyName || item.name).text
     const next = lookup(file, statement.moduleSpecifier.text)
     if (!next && needed.size) return
-    check(next, "missing dependency")
+    check(next, "missing dependency",
+      { missing: [{ name: clip(statement.moduleSpecifier.text), names: [clip(name, 60)], files: [clip(file)], more: 0 }] })
     const dep = moduleFor(next)
     if (!dep) {
       needed.add(next)

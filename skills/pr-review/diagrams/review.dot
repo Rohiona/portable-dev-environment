@@ -1,4 +1,4 @@
-// title: 機械が調べる場所を示し、AI が影響を読み、機械が根拠を確かめ、人が対応を選ぶ
+// title: 機械が変更をたどり、AI が実害を調べ、機械が根拠を確かめて全件を照合し、人が必要な項目を確認する
 digraph review {
   graph [bgcolor="transparent", rankdir=TB, nodesep=0.38, ranksep=0.52, pad=0.25, splines=polyline];
   node  [fontname="Noto Sans CJK JP", fontsize=13, margin="0.18,0.14", style="rounded,filled",
@@ -26,12 +26,18 @@ digraph review {
         <TR><TD><B>根拠を確かめる</B></TD></TR>
         <TR><TD><FONT POINT-SIZE="11">probe</FONT></TD></TR>
       </TABLE>>];
-    answer [fillcolor="#E0F2F0", color="#38998F", label=<
+    result [label=<
       <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="4">
-        <TR><TD><FONT POINT-SIZE="11">04　人</FONT></TD></TR>
-        <TR><TD><B>対応を決める</B></TD></TR>
-        <TR><TD><FONT POINT-SIZE="11">next / answer</FONT></TD></TR>
+        <TR><TD><FONT POINT-SIZE="11">04　機械</FONT></TD></TR>
+        <TR><TD><B>一覧を検算する</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="11">list / resume</FONT></TD></TR>
+      </TABLE>>];
+    inspect [fillcolor="#E0F2F0", color="#38998F", label=<
+      <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="4">
+        <TR><TD><FONT POINT-SIZE="11">05　人（任意）</FONT></TD></TR>
+        <TR><TD><B>詳しく確かめる</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="11">inspect</FONT></TD></TR>
       </TABLE>>];
   }
-  brief -> submit -> probe -> answer;
+  brief -> submit -> probe -> result -> inspect;
 }

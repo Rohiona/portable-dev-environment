@@ -116,6 +116,51 @@ async function main() {
     ], false, "AbortError", { id: 4 }, "TypeError", false, 404, { message: "missing" }, true,
   ])
 
+  const mocks = run({}, async (c) => {
+    const empty = c.snapshot().deferred
+    const response = fetch("/items")
+    const first = c.defer("api", "load", { omit: true })
+    const second = c.defer("api", "load").catch(e => [e instanceof Error, e.message])
+    const third = c.defer("other", "save").catch(e => e.message)
+    const before = c.snapshot().deferred
+    const settled = [c.settleMock(3, true), c.settleMock(1, false, "offline"), c.settleMock(1, true)]
+    const failure = await second
+    const during = c.snapshot()
+    c.settleMock(0, true, { ids: [1, 2] })
+    c.settleMock(2, false)
+    c.settle(0, true, "network")
+    return [empty, first instanceof Promise, before, settled, failure, during.requests[0].status,
+      during.deferred.map(r => r.status), await first, await third, await (await response).json(), c.snapshot().deferred]
+  })
+  const load = status => ({ module: "api", name: "load", status })
+  const save = status => ({ module: "other", name: "save", status })
+  assert.deepEqual(mocks, [
+    [], true, [load("pending"), load("pending"), save("pending")], [false, true, false],
+    [true, "offline"], "pending", ["pending", "rejected", "pending"], { ids: [1, 2] }, "", "network",
+    [load("resolved"), load("rejected"), save("rejected")],
+  ])
+
+  assert.deepEqual(run({}, async (c) => {
+    for (let i = 0; i < 256; i++) c.defer("api", "load")
+    c.settleMock(0, true, null)
+    const overflow = await c.defer("api", "load").catch(e => e.name)
+    const { deferred, unsupported } = c.snapshot()
+    return [overflow, unsupported, deferred.length, c.settleMock(255, true), c.settleMock(256, true)]
+  }), ["Error", ["deferred mock limit"], 256, true, false])
+
+  assert.equal(run({}, () => "IntersectionObserver" in window), false)
+  assert.deepEqual(run({ intersection: "idle" }, async (c) => {
+    let calls = 0
+    const observer = new IntersectionObserver(() => { calls++ })
+    const target = {}
+    observer.observe(target)
+    c.tick(1000)
+    await Promise.resolve()
+    observer.unobserve(target)
+    observer.disconnect()
+    return [calls, observer.takeRecords(), c.snapshot().timers]
+  }), [0, [], 0])
+
   const geo = run({ url: "/map?zoom=2", permission: "granted", position: "pending" }, async (c) => {
     const state = await navigator.permissions.query({ name: "geolocation" })
     const values = []
@@ -156,6 +201,14 @@ async function main() {
     c.tick(10)
     return [first, calls, new Date().getTime() - start, c.snapshot().timers]
   }), [[5], [5, 10, "x", 11, 16], 19, 0])
+  // A waiting timer reports how long it still has, soonest first, and whether it repeats.
+  assert.deepEqual(run({}, (c) => {
+    setTimeout(() => {}, 300)
+    setInterval(() => {}, 50)
+    c.tick(20)
+    const { timers, waits } = c.snapshot()
+    return [timers, waits]
+  }), [2, [{ ms: 30, every: 50 }, { ms: 280, every: 0 }]])
   assert.deepEqual(run({}, (c) => {
     try { history.pushState(null, "", "//other.invalid/") } catch {}
     try { setTimeout("alert(1)", 0) } catch {}

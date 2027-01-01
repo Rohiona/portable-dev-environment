@@ -1,7 +1,6 @@
 """Exercise the combined command on a synthetic run, including real local store validation."""
 
 from concurrent.futures import ThreadPoolExecutor
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -15,7 +14,7 @@ from prreview import intake
 from prreview.core import Problem, atomic, lines, load, lock
 
 
-class SubmitFinish(unittest.TestCase):
+class SubmissionFixture:
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="pr-submit-finish-")
         self.addCleanup(tmp.cleanup)
@@ -60,7 +59,7 @@ class SubmitFinish(unittest.TestCase):
             checked=["P1", "P2"],
             findings=[cli.finding()],
             checks=[dict(id="問い1", result="反例あり", findings=["count1"])],
-            omitted=["配色の好み"],
+            omitted=[dict(title="配色の好み", note="配色で表示内容は変わらない", refs=[])],
         )
 
     def submit(self, payload, result=0):
@@ -69,6 +68,8 @@ class SubmitFinish(unittest.TestCase):
     def history(self):
         return {p: p.read_bytes() for p in self.run_dir.rglob("*") if p.is_file()}
 
+
+class SubmitFinish(SubmissionFixture, unittest.TestCase):
     def test_partial_then_complete_and_retry_only_final_batch(self):
         first = dict(checked=["P1"], findings=self.payload["findings"])
         message = self.submit(first, result=2)
@@ -79,15 +80,15 @@ class SubmitFinish(unittest.TestCase):
         self.assertEqual(lines(self.run_dir / "work.jsonl")[0]["checked"], ["P1"])
         final = dict(self.payload, checked=["P2"])
         del final["findings"]
-        self.assertIn("未回答 1件", self.submit(final))
+        self.assertIn("確定", self.submit(final))
+        self.assertEqual(intake.current(self.run_dir)["finding_keys"], ["count1"])
         self.assertTrue(self.done.exists())
         self.assertFalse((self.run_dir / "review/shown.jsonl").exists())
         self.assertFalse((self.run_dir / "review/decisions.jsonl").exists())
-        self.assertFalse(json.loads(cli.send("selected", self.key)))
         snapshot = self.history()
         self.assertIn("確定済み", self.submit(dict(reversed(final.items()))))
         self.submit(first, result=2)
-        self.submit(dict(final, omitted=["別の題"]), result=2)
+        self.submit(dict(final, omitted=[dict(self.payload["omitted"][0], title="別の題")]), result=2)
         cli.send("submit", self.key, stdin=final, result=2)
         self.assertEqual(self.history(), snapshot)
 
@@ -100,8 +101,10 @@ class SubmitFinish(unittest.TestCase):
         self.assertFalse(self.done.exists())
         good = dict(id="問い1", result="未確認", note="画面での利用方法を確認する。")
         message = self.submit(dict(checked=["P1", "P2"], checks=[good]))
-        self.assertIn("未回答 0件", message)
-        self.assertIn("未確認の論点 1件", message)
+        self.assertIn("確定", message)
+        state = intake.current(self.run_dir)
+        self.assertEqual(state["finding_keys"], [])
+        self.assertEqual(state["notes"]["問い1"]["status"], "未確認")
         self.assertTrue(self.done.exists())
 
     def test_large_failed_batch_keeps_summary_and_retry_notice_short(self):
@@ -110,7 +113,7 @@ class SubmitFinish(unittest.TestCase):
         message = self.submit(dict(findings=[{}] * 40), result=2)
         self.assertIn("ほか42件", message)
         self.assertIn("ほかに37件", message)
-        self.assertIn("checked と omitted", message)
+        self.assertIn(intake.RETRY_WORK, message)
         self.assertIn(f"status {self.key}", message)
         self.assertLess(len(message), 500)
         self.assertFalse(self.done.exists())
@@ -121,22 +124,27 @@ class SubmitFinish(unittest.TestCase):
         for word in ("bad", "実装の量", "checked", "omitted"):
             self.assertIn(word, message)
         self.assertFalse(self.done.exists())
-        self.assertFalse(lines(self.run_dir / "work.jsonl"))
+        first, = lines(self.run_dir / "work.jsonl")
+        self.assertEqual(first["checked"], [])
+        self.assertEqual(first["omitted"], payload["omitted"])
         self.assertEqual([e["key"] for e in lines(self.events) if e["t"] == "finding"], ["count1"])
         self.submit(dict(checked=["P1", "P2"]), result=2)
         self.assertFalse(self.done.exists())
         corrected = cli.finding(key="bad", title="別の画面にも影響する")
-        self.assertIn("未回答 2件", self.submit(dict(findings=[corrected], omitted=["配色の好み"])))
+        self.assertIn("確定", self.submit(dict(findings=[corrected])))
+        self.assertEqual(intake.current(self.run_dir)["finding_keys"], ["count1", "bad"])
+        self.assertEqual(intake.current(self.run_dir)["omitted"], payload["omitted"])
 
     def test_invalid_attempt_blocks_previously_ready_run_and_allows_replace(self):
         cli.send("submit", self.key, stdin=self.payload)
-        self.assertIn("finish に進めます", cli.send("status", self.key))
+        self.assertTrue(intake.current(self.run_dir)["ready"])
         bad = dict(findings=[cli.finding(brief="訂正")])
         self.assertIn("replace", self.submit(bad, result=2))
         self.assertFalse(self.done.exists())
         cli.send("finish", self.key, result=2)
         corrected = dict(findings=[cli.finding(brief="訂正", replace=True)])
-        self.assertIn("未回答 1件", self.submit(corrected))
+        self.assertIn("確定", self.submit(corrected))
+        self.assertEqual(intake.current(self.run_dir)["finding_keys"], ["count1"])
         cli.send("amend", self.key, "chat-1", "--reason", "再確認", stdin={"brief": "再訂正"})
         snapshot = self.history()
         self.submit(corrected)
@@ -151,11 +159,12 @@ class SubmitFinish(unittest.TestCase):
         cli.send("finish", self.key)
         self.assertTrue(self.done.exists())
 
-    def test_legacy_finish_cannot_be_reopened(self):
+    def test_separate_finish_cannot_be_reopened(self):
         cli.send("submit", self.key, stdin=self.payload)
         self.assertFalse(self.done.exists())
         cli.send("finish", self.key)
-        self.assertEqual(set(load(self.done)), {"time", "n"})
+        self.assertNotIn("submission", load(self.done))
+        self.assertTrue(intake.verify_receipt(self.run_dir))
         snapshot = self.history()
         self.submit(self.payload, result=2)
         cli.send("finish", self.key)

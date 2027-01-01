@@ -200,7 +200,10 @@ function dimensions(data:any) {
         preview=json.loads(send("compare-dry",self.key,spec["dry"],stdin=inp))
         self.assertEqual(preview["differences"][0]["case"],2)
         self.assertNotIn("V1",send("next",self.key,result=2))
-        self.assertIn("未確認",send("probe",self.key,"chat-1",stdin=spec))
+        shown=send("probe",self.key,"chat-1",stdin=spec)
+        self.assertIn("未確認",shown)
+        # Both sides ran and differed. That answers the finding, so the review is not held.
+        self.assertIn("指摘と異なる結果",shown)
         self.assertNotIn("V1",send("next",self.key))
         send("amend",self.key,"chat-1","--reason","差は意図的か確認",stdin=dict(fix="なし",touch=[],title="配色の扱いが異なる"))
         self.assertIn("重複照合",send("probe",self.key,"chat-1",stdin=dict(spec,intent="difference")))

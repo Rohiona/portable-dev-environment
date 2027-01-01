@@ -27,7 +27,8 @@ function invoke(input) {
 function reject(code, options = {}) {
   const r = invoke({ ...base, files: { ...base.files, [left.file]: code }, ...options })
   assert.equal(r.ok, false, JSON.stringify(r).slice(0, 100))
-  assert.deepEqual(Object.keys(r).sort(), ["error", "ok"])
+  assert.deepEqual(Object.keys(r).filter((k) => k !== "detail").sort(), ["error", "ok"])
+  assert(JSON.stringify(r.detail ?? null).length < 4000)
   assert(r.error && r.error.length < 80)
 }
 

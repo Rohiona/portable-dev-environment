@@ -1,4 +1,4 @@
 interface:
-  display_name: "PRの対話レビュー"
-  short_description: "PRやローカル差分を調べ、実害・条件・修正の手間を一問ずつ確認してコメント案を残す"
-  default_prompt: "$pr-review を使ってこのPRをレビューし、候補を一問ずつ確認してください。投稿は不要です。"
+  display_name: "PRレビュー"
+  short_description: "PRやローカル差分を調べ、指摘の根拠、未確認の点、候補から外した理由まで一覧で示す"
+  default_prompt: "$pr-review を使ってこのPRをレビューし、検証結果、候補から外した理由、重複の統合先、機械の問いへの回答と対応先をすべてチャットに一覧で示してください。投稿は不要です。"

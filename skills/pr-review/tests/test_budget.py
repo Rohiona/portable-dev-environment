@@ -48,7 +48,7 @@ class Budget(unittest.TestCase):
         with patch.object(cli, "_dispatch") as command:
             for args in (
                 ("probe", "case-1", "--replay"), ("compare-dry", "D1"),
-                ("next",), ("resume",), ("budget", "start"), ("budget", "end"),
+                ("next",), ("choose", "chat-1", "fix", "依頼"), ("budget", "start"), ("budget", "end"),
             ):
                 with self.assertRaisesRegex(core.Problem, "続行するか本人に確認"):
                     self.command(*args)
@@ -144,8 +144,11 @@ class Budget(unittest.TestCase):
                 self.command("probe", "case-1")
         self.now += 3_600_000
         self.assertIn("累計0分59秒、中断中", self.control())
-        with self.assertRaises(core.Problem):
-            self.command("resume")
+        saved = self.state.read_bytes()
+        with patch.object(cli, "_dispatch", return_value="一覧"):
+            for name in ("resume", "list"):
+                self.assertEqual(self.command(name), "一覧")
+        self.assertEqual(saved, self.state.read_bytes())
         self.assertIn("累計0分59秒、計測中", self.control("resume", "再開して"))
 
     def test_stop_preserves_probe_history_and_other_reviews(self):

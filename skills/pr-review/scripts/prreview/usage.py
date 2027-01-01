@@ -10,7 +10,7 @@ from .core import Problem, atomic, json_text, lines, load, require, validated_bo
 
 PHASES = {"materials": "資料の確認", "scripts": "台本の作成・修正を含む検証", "other": "その他"}
 REPORTS = {**PHASES, "total": "全工程（内訳と別に計測した値）"}
-MATERIALS = {"brief", "focus", "related", "batch", "context", "read", "history"}
+MATERIALS = {"graph", "brief", "focus", "related", "batch", "context", "read", "history", "tests"}
 
 
 def tokens(value):
@@ -136,6 +136,13 @@ def plan(run, command, invoke, *, item=None):
             calls=0, rejected=0, unreadable=0, chars=0, revisions=0,
         ))
         counts["calls"] += 1
+        if command in ("probe", "ui-preview") and isinstance(spec, dict):
+            # Never retain arbitrary request keys, paths or rejected test bodies.
+            method = next((key for key in ("blocked", "jest", "ui", "entry", "fact", "build",
+                                          "ci", "architecture", "dry") if key in spec), "other")
+            totals = counts.setdefault("methods", {}).setdefault(method, dict(calls=0, rejected=0))
+            totals["calls"] += 1
+            totals["rejected"] += int(not accepted)
         counts["rejected"] += int(not accepted)
         if spec is None:
             counts["unreadable"] += 1
@@ -162,19 +169,25 @@ def _verification(run):
         return None
     b = validated_board(run)
     latest = evidence.history(run, b)
-    unknown, pending = [], []
+    unknown, pending, stalled = [], [], []
     for key, item in b["X"].items():
         if item["kind"] not in intake.FINDS:
             continue
         row = latest.get(key)
         if evidence.state(row) == evidence.UNKNOWN:
             unknown.append(dict(item=key, reason=row["reason"]))
+            if evidence.unfinished(row):
+                stalled.append(key)
         elif not row:
             pending.append(key)
     probes = [x for x in lines(run / "verification.jsonl") if x["event"] == "probe"]
     return dict(
         probes=len(probes), accepted_revisions=sum(r["revision"] for r in probes),
+        jest_attempts=sum("jest" in r["proof"] for r in probes),
+        jest_red=sum(r["proof"].get("jest", {}).get("red") is True for r in probes),
+        quickjs_fallbacks=sum("fallback" in r["proof"] for r in probes),
         unconfirmed_count=len(unknown), unconfirmed=unknown, pending_count=len(pending), pending=pending,
+        unfinished_count=len(stalled), unfinished=stalled,
     )
 
 

@@ -83,13 +83,33 @@ if (process.argv.includes("--observations")) {
   } catch {
     result.warnings.push("関連箇所を取得できません。差分と batch で確認してください。")
   }
+  const beforeRoot = process.argv[process.argv.indexOf("--observations") + 1]
+  let readBefore
+  const before = (file) => {
+    readBefore ??= require("./slice-before.cjs").createBeforeSource(beforeRoot)
+    const { sf, gaps } = readBefore(file)
+    if (gaps)
+      result.warnings.push(`${file} を変更前と照合できません（${gaps[0]}）。`)
+    return sf
+  }
   for (const [moduleName, label] of [
     ["./ui-observations.cjs", "画面"],
     ["./union-use.cjs", "共有型"],
     ["./state-observations.cjs", "状態"],
+    ["./http-observations.cjs", "HTTP応答"],
+    ["./form-observations.cjs", "入力欄"],
+    ["./parallel-use-observations.cjs", "値の経路と更新条件"],
+    ["./format-guard-observations.cjs", "表示形式"],
+    ["./initial-read-observations.cjs", "初回参照"],
+    ["./interval-observations.cjs", "区間の比較"],
+    ["./input-path-observations.cjs", "入力の経路"],
+    ["./async-path-observations.cjs", "非同期処理"],
+    ["./retry-observations.cjs", "失敗後の再利用"],
+    ["./render-role-observations.cjs", "描画の責務"],
+    ["./integration-observations.cjs", "設定と接続先"],
   ]) {
     try {
-      for (const item of require(moduleName)(L, DIFF)) {
+      for (const item of require(moduleName)(L, DIFF, { likePairs, before, warnings: result.warnings })) {
         result.observations.push({ ...item, focus: true })
       }
     } catch {
