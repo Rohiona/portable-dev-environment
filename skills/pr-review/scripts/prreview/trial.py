@@ -55,8 +55,12 @@ def condition(run, record):
         status = "model_unconfirmed"
     elif check["alias"] == "sonnet" and not record["model"].startswith("claude-sonnet-"):
         status = "family_mismatch"
-    return dict(status=status, **{key: check[key] for key in
-                                 ("cli_version", "latest_version", "checked_at", "alias")})
+    result = dict(status=status, **{key: check[key] for key in
+                                    ("cli_version", "latest_version", "checked_at", "alias")})
+    if "jest_trusted" in check:
+        require(type(check["jest_trusted"]) is bool, "Jest の実行条件を確認してください。")
+        result["jest_trusted"] = check["jest_trusted"]
+    return result
 
 
 def compare(runs):
@@ -86,8 +90,9 @@ def compare(runs):
             require(summary is not None and not summary["pending_count"],
                     "事実確認が終わっていない回があります。")
             identity = {k: row[k] for k in ("model", "cli_version", "effort")}
+            identity["jest_trusted"] = row["condition"].get("jest_trusted", False)
             group = groups.setdefault(row["provider"], dict(environment=identity, runs=0))
             require(group["environment"] == identity,
-                    "同じ提供元の回で、使用モデル、CLI の版または思考設定が異なります。合算できません。")
+                    "同じ提供元の回で、使用モデル、CLI の版、思考設定または Jest の実行条件が異なります。合算できません。")
             group["runs"] += 1
     return dict(compatible=True, groups=groups)

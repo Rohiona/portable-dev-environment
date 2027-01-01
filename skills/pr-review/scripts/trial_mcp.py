@@ -13,20 +13,21 @@ from prreview.core import Problem, node_env, run_dir
 
 PAGE = {"--page": r"[1-9][0-9]{0,6}"}
 PAGED = {**PAGE, "--budget": r"[0-9]{4,5}"}
+ITEM = r"chat-[1-9][0-9]*"
+JEST_ENV = "PR_REVIEW_JEST_REPO"
 OPTIONS = {
     "brief": PAGED, "context": PAGE, "related": {**PAGED, "--index": None},
     "batch": {**PAGED, "--reuse": r"[a-f0-9]{24}"},
     "submit": {"--finish": None}, "amend": {"--reason": r".{1,300}"},
-    "probe": {"--replay": None}, "ui-preview": {"--full": None},
+    "probe": {"--replay": None}, "ui-preview": {"--full": None, "--item": ITEM},
 }
-ITEM = r"chat-[1-9][0-9]*"
 ACTIONS = {
     "manual": "verification|screen|structure|submit|regression",
     "brief": "", "batch": "", "format": "", "status": "", "submit": "", "finish": "",
     "ui-preview": "", "probe": ITEM, "tests": ITEM, "evidence": f"({ITEM})?", "compare-dry": r"D[1-9][0-9]*",
     "related": r"(P[1-9][0-9]*)?", "budget": r"(start|status|end)?",
     "inspect": rf"{ITEM}|(?:T|問い)[1-9][0-9]*", "amend": rf"{ITEM}|(?:T|問い)[1-9][0-9]*",
-    "context": r"(overview|guide|inventory|builds|ci|architecture|dry|slices|S[1-9][0-9]*|questions|claims|units|P[1-9][0-9]*)?",
+    "context": r"(overview|guide|inventory|builds|ci|architecture|dry|index|references|[IRV][0-9]+|graph|contracts|extract|views|ledger|E[1-9][0-9]*|impact|G[0-9]+|slices|S[1-9][0-9]*|questions|claims|units|P[1-9][0-9]*)?",
     "read": r"[^:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?",
 }
 TOOL = {
@@ -103,18 +104,32 @@ def invoke(run, obj):
         return content("検証停止中。本人の回答を待ち、ここで終了してください。", True)
     action = obj["action"]
     if action == "manual":
-        path = ROOT.parent / "references" / (args[0] + ".md")
+        topic = args[0]
+        if topic == "submit" and (run / "input/plan.json").is_file():
+            plan = json.loads((run / "input/plan.json").read_bytes())
+            if "extraction" in plan:
+                from prreview import bundle
+                return content(bundle.format_text(plan))
+        path = ROOT.parent / "references" / (topic + ".md")
         if path.resolve() != path or not path.is_file():
             return content("手順書を読み込めません。", True)
         return content(path.read_text(encoding="utf-8"))
     argv = [sys.executable, "-I", "-B", str(ROOT / "pr-review"), action]
-    if action != "format":
+    if action != "format" or (run / "input/plan.json").is_file():
         argv.append(run.name)
+    # The model cannot choose a path. Scope one host-provided binding to verification.
+    repo = os.environ.get(JEST_ENV) if action in ("probe", "ui-preview") else None
+    if repo:
+        if not os.path.isabs(repo):
+            return content("Jest の実行先を確認してください。", True)
+        argv.extend([*args, "--jest-repo", repo])
+    else:
+        argv.extend(args)
     data = json.dumps(obj["payload"], ensure_ascii=False, allow_nan=False) if "payload" in obj else ""
     try:
         proc = subprocess.run(
-            argv + args, input=data, capture_output=True, encoding="utf-8", timeout=120,
-            env=node_env(PR_REVIEW_RUNS=str(run.parent)),
+            argv, input=data, capture_output=True, encoding="utf-8", timeout=180 if repo else 120,
+            env=node_env(PR_REVIEW_RUNS=str(run.parent), PR_REVIEW_GRAPH_PYTHON=os.environ.get("PR_REVIEW_GRAPH_PYTHON", sys.executable)),
         )
     except subprocess.TimeoutExpired:
         return content("操作が時間切れになりました。完了状態を確認してください。", True)
@@ -122,6 +137,8 @@ def invoke(run, obj):
         return content("操作が異常終了しました。", True)
     # The local CLI uses stderr for progress and approval even on exit 0.
     text = "\n".join(s.rstrip() for s in (proc.stdout, proc.stderr) if s)
+    if repo:
+        text = text.replace(repo, "[Jest の実行先]")
     if stopped(run):
         return content(text + "\n本人の回答を待ち、ここで終了してください。", True)
     return content(text, proc.returncode != 0)

@@ -102,6 +102,15 @@ class OfflineInstall(TestCase):
         self.run_cli("--deps-only")
         self.calls.assert_called_once_with(verify, check=True, cwd=self.skill)
 
+    def test_uv_offline_with_a_wheel_ignores_stale_index_metadata(self):
+        self.make_node(self.skill)
+        wheels = self.skill / ".deps/wheels"
+        wheels.mkdir(parents=True)
+        (wheels / "lark-1.2.3-py3-none-any.whl").touch()
+        self.run_cli("--deps-only")
+        cmd = self.calls.call_args_list[0].args[0]
+        self.assertTrue({"uv", "--offline", "--no-index", "--find-links"} <= set(cmd))
+
     def test_pip_uses_only_local_wheels_and_keeps_node(self):
         self.make_node(self.skill)
         self.uv.return_value = None

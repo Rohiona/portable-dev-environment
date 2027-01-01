@@ -73,6 +73,10 @@ def python_command(stage, allow_download):
         cmd = ["uv", "--no-config", "--no-python-downloads", "pip", "install", "--python", sys.executable]
         if not allow_download:
             cmd.append("--offline")
+            # Cached registry metadata may point at a missing download even
+            # when the exact pinned wheel is supplied via --find-links.
+            if wheels.exists():
+                cmd.append("--no-index")
     else:
         cmd = [sys.executable, "-m", "pip", "--isolated", "install", "--disable-pip-version-check", "--no-input"]
         if not allow_download:

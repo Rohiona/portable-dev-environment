@@ -100,7 +100,7 @@ def _resolve(packages, root, directory, items, declarations):
     return dict(versions=versions, directory=str(root / locations["react"]))
 
 
-def collect(items, copied, read):
+def collect(items, copied, read, *, jest=None):
     """Only consider lock roots above real, already-filtered source files.
 
     'read' is a bounded Git blob reader. Never export arbitrary keys or values
@@ -145,6 +145,10 @@ def collect(items, copied, read):
             remaining -= size
             packages = _packages(read(sha, size))
             if packages is not None:
+                # Reuse the bounded read. Record only presence at the lock root,
+                # the only installation layout supported by jest_runner.
+                if jest is not None:
+                    jest[lock] = "node_modules/jest" in packages
                 for directory in sorted(directories):
                     info = _resolve(packages, root, directory, items, declarations)
                     scopes[str(directory)] = dict(lock=lock, **info)

@@ -1,5 +1,6 @@
 """Accept reviewed evidence locally. Store each validated entry before acknowledging progress."""
 
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,6 +8,7 @@ import json
 import re
 import tempfile
 import sys
+from . import axes, nine
 from .core import (
     ENGINE,
     Problem,
@@ -52,11 +54,15 @@ WHAT = {"反例あり", "反例なし", "未確認"}
 ID = re.compile(r"[A-Za-z0-9_-]{1,52}")
 REF = re.compile(r"(?:(repo|before)/)?(.+):([1-9]\d*)(?:-([1-9]\d*))?")
 
-ALLOWED_KEYS = {"about", "checked", "findings", "checks", "omitted"}
+ALLOWED_KEYS = {"about", "checked", "findings", "checks", "omitted", "axes", "comparisons",
+                "reviews", "consultations"}
+EMPTY_REASON = NO_DECISION | {"対象外", "問題なし", "理由なし", "見送り", "論点"}
 SAME = ("結果が同じ", "目的が違う")
 OCCURS = ("ある", "ない", "不明")
 SHORTS = {"title": 70, "brief": 60, "when": 60, "fix": 60, "decide": 60, "risk": 60, "unsure": 60}
 RETRY_WORK = "この提出の checked は未登録です。正しい omitted は保存しました。不備と checked を再提出してください。"
+RETRY_REVIEWS = "この提出の reviews と consultations は未登録です。正しい omitted は保存しました。不備を直して再提出してください。"
+RETRY_STEP = "この項目は未完了です。不備を直し、同じ turn でこの項目を再提出してください。"
 
 
 def ref(run, value, side, *, doc=False):
@@ -320,14 +326,34 @@ def _unresolved(attempts):
     return [*last, *(message for message in pending.values() if message not in last)]
 
 
+def _rejected_findings(events):
+    pending = {}
+    for e in events:
+        if e["t"] in ("finding", "alias"):
+            pending.pop(e["key"], None)
+        if e["t"] == "rejected":
+            pending[e["key"]] = "、".join(e["why"])
+    return [f"{key}（{why}）" for key, why in pending.items()]
+
+
+def _review_plan(run):
+    plan = load(run / "input/plan.json")
+    if "extraction" in plan and "graph" in plan:
+        from .graph import check_plan
+        check_plan(run, plan)
+    return plan
+
+
 def current(run):
     """Status always comes from the accepted records, not the worker's final sentence."""
-    plan = load(run / "input/plan.json")
+    plan = _review_plan(run)
     if load(run / "source.json").get("demo"):
         return dict(
             ready=True,
             remaining=[],
             questions=[],
+            groups=[],
+            comparisons=[],
             pending=[],
             omitted=[],
             restored=[],
@@ -336,26 +362,36 @@ def current(run):
             about=True,
         )
     events = lines(run / "review/chat/out.jsonl")
-    pending = {}
     checks = {}
     findings = registered(events)
     about = False
     for e in events:
         kind = e["t"]
-        if kind in ("finding", "alias"):
-            pending.pop(e["key"], None)
-        if kind == "rejected":
-            pending[e["key"]] = "、".join(e["why"])
         if kind == "check":
             checks[e["id"]] = e
         if kind == "about" and not e.get("flaws"):
             about = True
-    checked = set()
-    omitted = []
-    for row in lines(run / "work.jsonl"):
-        checked.update(row["checked"])
-        omitted.extend(row.get("omitted", []))
-    left = [p["id"] for p in plan["packets"] if p["id"] not in checked]
+    work = lines(run / "work.jsonl")
+    recorded, reviewed, advice, _ = axes.collect(plan, work, findings, EMPTY_REASON)
+    omitted = [item for row in work for item in row.get("omitted", [])]
+    extra = {}
+    if "extraction" in plan:
+        from . import sequence
+
+        left, remaining_pairs, remaining_groups = [], [], []
+        extra = dict(reviews=[card["id"] for card in plan["extraction"]["cards"]
+                              if card["id"] not in reviewed],
+                     review_counts=dict(Counter(cell["result"] for cell in reviewed.values())),
+                     consultations=len(advice))
+        if sequence.ordered(plan):
+            extra["stepPending"] = sequence.pending(plan, work, run=run)
+    else:
+        impact = plan.get("impact", {})
+        remaining_pairs = [p["id"] for p in impact.get("jsx", {}).get("comparisons", [])
+                           if p["id"] not in reviewed]
+        remaining_groups = [g["id"] for g in impact.get("groups", []) if g["id"] not in recorded]
+        checked = {key for row in work for key in row["checked"]}
+        left = [p["id"] for p in plan["packets"] if p["id"] not in checked]
     qs = []
     for i in range(1, len(plan["questions"]) + 1):
         key = "問い" + str(i)
@@ -369,12 +405,21 @@ def current(run):
             )
         ):
             qs.append(key)
+    if nine.enabled(plan):
+        extra["viewProgress"] = nine.progress(plan, work, EMPTY_REASON, checks)
+        for item in extra["viewProgress"]["missing"]:
+            if item.startswith("問い") and item not in qs:
+                qs.append(item)
     problems = ["不備 " + k for k, v in findings.items() if v.get("flaws")]
-    problems += [f"{k}（{v}）" for k, v in pending.items()]
+    problems.extend(_rejected_findings(events))
     problems.extend(_unresolved(lines(run / "attempts.jsonl")))
     reopened = {e["restored"] for e in events if e.get("restored")}
     return dict(
-        ready=bool(about and not (left or qs or problems)),
+        ready=bool(about and not (left or qs or remaining_groups or remaining_pairs
+                                  or extra.get("reviews") or extra.get("stepPending")
+                                  or extra.get("viewProgress", {}).get("missing") or problems)),
+        groups=remaining_groups,
+        comparisons=remaining_pairs,
         remaining=left,
         questions=qs,
         pending=problems,
@@ -383,6 +428,7 @@ def current(run):
         notes=review_notes(plan["questions"], checks, omitted, reopened),
         finding_keys=list(findings),
         about=about,
+        **extra,
     )
 
 
@@ -413,11 +459,17 @@ def fingerprint(payload):
 
 def _receipt(run):
     """Bind the entire submission history, including zero counts and superseded rows."""
-    result = {}
-    for name in ("input/plan.json", "review/chat/out.jsonl", "work.jsonl", "attempts.jsonl"):
+    from . import sequence
+
+    def checksum(name):
         path = run / name
         require(path.is_file() and not path.is_symlink(), f"提出記録の照合に必要な {name} がありません。")
-        result[name] = digest(path.read_bytes())
+        return digest(path.read_bytes())
+
+    names = ("input/plan.json", "review/chat/out.jsonl", "work.jsonl", "attempts.jsonl")
+    result = {name: checksum(name) for name in names}
+    if sequence.ordered(load(run / "input/plan.json")):
+        result["review/sequence.json"] = checksum("review/sequence.json")
     return result
 
 
@@ -452,28 +504,45 @@ def verify_receipt(run):
 
 
 def submit(run, payload, *, part=None):
+    from . import sequence
+
     require(
         not (run / "done.json").exists(),
         "すでに受付を終了しました。根拠の訂正には amend を使ってください。",
     )
-    require(
-        set(payload) <= ALLOWED_KEYS and payload, "未対応の入力です。format で確認してください。"
-    )
+    plan = _review_plan(run)
+    extracted = "extraction" in plan
+    ordered = sequence.ordered(plan)
     receipt = {}
-    if part is not None:
+    if ordered:
+        step = sequence.authorize(run, plan, payload, part)
+        if step is None:
+            return "同じ内容で受理済みです。", []
+        payload_id = step["payload"]
+        receipt["step"] = step
+        # Preserve the caller's original turn and key types for retry matching.
+        payload = deepcopy(payload)
+        payload.pop("turn")
+    require(
+        set(payload) <= (ALLOWED_KEYS | {"views"} if nine.enabled(plan) else ALLOWED_KEYS) and payload, "未対応の入力です。format で確認してください。"
+    )
+    if part is not None and not ordered:
         from .focus import validate_part
+        require(not {"axes", "comparisons", "consultations"} & set(payload),
+                "設計相談は取りまとめ役が提出してください。" if extracted else
+                "組をまたぐ影響の評価は取りまとめ役が提出してください。")
 
         payload = deepcopy(payload)
         validate_part(run, part, payload)
         receipt = {"part": part, "receipt": fingerprint(payload)}
         for row in lines(run / "work.jsonl"):
-            if part in row["checked"]:
+            if part in (row.get("reviews", {}) if extracted else row["checked"]):
                 require(row.get("receipt") == receipt["receipt"],
-                        "この束は受理済みです。訂正は取りまとめ役が行います。")
+                        ("このカード" if extracted else "この束") + "は受理済みです。訂正は取りまとめ役が行います。")
                 return f"{part} は同じ内容で受理済みです。", []
-    plan = load(run / "input/plan.json")
     checked = parse_key_list(payload.get("checked", []))
-    require(set(checked) <= {x["id"] for x in plan["packets"]}, "指定の差分の束がありません。")
+    if not extracted:
+        require(set(checked) <= {x["id"] for x in plan["packets"]}, "指定の差分の束がありません。")
     for k in ("findings", "checks", "omitted"):
         require(isinstance(payload.get(k, []), list), f"{k} は配列です。")
     args = {}
@@ -591,15 +660,39 @@ def submit(run, payload, *, part=None):
             invalid.append(f"{label}　{e}")
     if checks:
         args["checks"] = checks
+    prior_rows = lines(run / "work.jsonl")
+    extra_refs = set()
+
+    def verify_line(location):
+        if location not in extra_refs:
+            ref(run, location, "before" if location.startswith("before/") else "repo")
+            extra_refs.add(location)
+
+    _, _, _, evaluations = axes.collect(plan, prior_rows, set(previous) | used,
+                                        EMPTY_REASON, submission=payload, check_line=verify_line)
+    if nine.enabled(plan):
+        evaluations.update(nine.submission(plan, prior_rows, payload, EMPTY_REASON, verify_line))
     message = tool(run, args) if args else ""
     written = lines(run / "review/chat/out.jsonl")[len(recorded):] if args else []
     refused = [e for e in written if e["t"] in ("rejected", "check-rejected", "about-rejected")]
-    payload_id = digest(json_text(payload).encode())
-    if invalid or refused:
-        invalid.append(RETRY_WORK)
+    accepted = (used | answered | accepted_titles) - {e.get("key", e.get("id")) for e in refused}
+    if ordered:
+        # A later turn cannot resubmit this turn's answers. Resolve all earlier
+        # refusals before committing its step, including collector-level errors.
+        invalid.extend(f"{e.get('key', e.get('id', 'about'))}（{'、'.join(e['why'])}）" for e in refused)
+        if not invalid:
+            attempts = lines(run / "attempts.jsonl")
+            invalid.extend(_unresolved([*attempts, dict(accepted=accepted, errors=[])]))
+            invalid.extend(_rejected_findings([*recorded, *written]))
+        if invalid:
+            invalid.append(RETRY_STEP)
+        message = "" if invalid else "この項目を受理しました。"
+    else:
+        payload_id = digest(json_text(payload).encode())
+        if invalid or refused:
+            invalid.append(RETRY_REVIEWS if extracted else RETRY_WORK)
     # A partial submission can add notes, but cannot certify a packet. Retrying a
     # subset retains every T number, including same-titled notes with distinct evidence.
-    prior_rows = lines(run / "work.jsonl")
     seen = {fingerprint(o) for row in prior_rows for o in row.get("omitted", [])}
     additions = []
     for item in omitted:
@@ -607,14 +700,18 @@ def submit(run, payload, *, part=None):
         if signature not in seen:
             additions.append(item)
             seen.add(signature)
+    attempt = dict(payload=payload_id, errors=invalid, rejected=rejected, accepted=sorted(accepted))
+    # The step is the commit point. A crash before this append leaves the same
+    # item available for retry, even after the collector accepted a check.
+    if ordered:
+        log(run / "attempts.jsonl", attempt)
     if invalid:
         if additions:
             log(run / "work.jsonl", dict(payload=payload_id, checked=[], omitted=additions, partial=True))
-    elif not any(x["payload"] == payload_id and not x.get("partial") for x in prior_rows):
-        log(run / "work.jsonl", dict(payload=payload_id, checked=checked, omitted=additions, **receipt))
-    accepted = (used | answered | accepted_titles) - {e.get("key", e.get("id")) for e in refused}
-    log(run / "attempts.jsonl", dict(payload=payload_id, errors=invalid,
-                                     rejected=rejected, accepted=sorted(accepted)))
+    elif ordered or not any(x["payload"] == payload_id and not x.get("partial") for x in prior_rows):
+        log(run / "work.jsonl", dict(payload=payload_id, checked=checked, omitted=additions, **evaluations, **receipt))
+    if not ordered:
+        log(run / "attempts.jsonl", attempt)
     if part and not invalid:
         # The shared collector lists the entire run's open checks; do not
         # prompt an investigator to submit someone else's unfinished work.
@@ -645,23 +742,33 @@ def submit_and_finish(run, payload):
 
 def _unfinished(run, c):
     detail = ["未確定です。受理した内容は保存しました。"]
-    if not c["about"]:
+    ordered = "stepPending" in c
+    if c.get("viewProgress", {}).get("missing"):
+        detail.append("9観点の未提出　" + "、".join(c["viewProgress"]["missing"]))
+    if c.get("stepPending"):
+        detail.append("次の項目　" + c["stepPending"])
+    if not ordered and not c["about"]:
         detail.append("未提出　about（変更の概要と前提）")
-    for key, label in (("remaining", "未確認の差分"), ("questions", "未回答の問い")):
-        ids = c[key]
-        if ids:
+    for key, label in (("remaining", "未確認の差分"), ("reviews", "未判定のカード"), ("questions", "未回答の問い"),
+                       ("groups", "8観点が未提出の組"), ("comparisons", "未判定の比較")):
+        ids = c.get(key)
+        if not ordered and ids:
             more = f" ほか{len(ids) - 8}件" if len(ids) > 8 else ""
             detail.append(label + "　" + "、".join(ids[:8]) + more)
-    # Keep submit's checked/omitted retry notice visible even for a large batch.
-    problems = [reason for reason in c["pending"] if reason != RETRY_WORK]
+    # Keep the retry notice visible even for a large batch.
+    retry = RETRY_STEP if ordered else RETRY_REVIEWS if "reviews" in c else RETRY_WORK
+    problems = [reason for reason in c["pending"] if reason != retry]
     for reason in problems[:3]:
         detail.append("入力不備　" + (reason[:160] + "…" if len(reason) > 160 else reason))
     if len(problems) > 3:
         detail.append(f"入力不備はほかに{len(problems) - 3}件あります。")
-    if RETRY_WORK in c["pending"]:
-        detail.append(RETRY_WORK)
+    if retry in c["pending"]:
+        detail.append(retry)
     detail.append(f"詳細は status {run.name} で確認できます。")
-    detail.append(f"不足分を submit {run.name} --finish で再提出してください。")
+    if ordered:
+        detail.append(f"pr-review brief {run.name} で現在の項目を確認してください。")
+    else:
+        detail.append(f"不足分を submit {run.name} --finish で再提出してください。")
     return "\n".join(detail)
 
 

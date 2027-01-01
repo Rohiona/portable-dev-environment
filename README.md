@@ -1,6 +1,18 @@
 # portable-dev-environment
 
-Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分の開発環境を、ほかの Mac へ持ち運ぶためのリポジトリ。`~/.claude` の下にリンクを張って使う。
+Codex と Claude Code のスキル、hooks、zsh と Zed の設定を、ほかの Mac へ持ち運ぶためのリポジトリ。必要なものだけ選んで使えます。
+
+## 導入手順
+
+```sh
+git clone https://github.com/Rohiona/portable-dev-environment.git ~/Projects/portable-dev-environment
+cd ~/Projects/portable-dev-environment
+```
+
+- **PRレビューだけ使う場合**は、[pr-review の導入手順](skills/pr-review/README.md#導入)に進んでください。Codex、Claude Code、または両方に登録できます。ほかのスキルやシェルの設定は不要です。
+- **開発環境をまとめて設定する場合**は、クローンしたフォルダで「SETUP.md の手順で導入して」と依頼します。[SETUP.md](SETUP.md) に沿って、使うスキルや hook、エディターの設定を一つずつ選べます。
+
+登録先はこのフォルダへのリンクです。移動や削除をするとリンクが切れます。更新時はこのフォルダで `git pull --ff-only` を実行し、pr-review を使う場合は[依存関係の点検](skills/pr-review/references/setup.md#依存関係の点検と更新)も行ってください。
 
 ## 構成
 
@@ -9,7 +21,7 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 | `skills/architecture-check` | TypeScript・JavaScript の依存方向・配置・責務を検査し、ベースラインや Git の分岐点から増えた違反を報告する | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `skills/codex` | Codex CLI にコード生成・編集・レビューを任せるスキル | `~/.claude/skills/` |
 | `skills/graphviz-diagram-drawer` | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `~/.claude/skills/` |
-| `skills/pr-review` | PR やローカルの差分を調べ、検証結果や候補外の理由まで一覧で示す。選んだ指摘だけを下書きに残す。[設計と仕組みの図解](skills/pr-review/README.md) | [導入方法](skills/pr-review/references/setup.md) |
+| `skills/pr-review` | PR や手元のコミットをグラフでたどり、9観点でレビューする。未確認の項目や候補外の理由も一覧に残す。[仕組みの図解](skills/pr-review/README.md) | [専用の導入手順](skills/pr-review/README.md#導入) |
 | `skills/local-diff` | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出すスキル | `~/.claude/skills/` |
 | `skills/memory` | セッションをまたぐ記録と、意味の近さでの検索（SQLite + ChromaDB） | `~/.claude/skills/` |
 | `skills/pr-adr-comments` | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `~/.claude/skills/`（Codex でも使うなら `~/.codex/skills/` にもリンク） |
@@ -22,24 +34,9 @@ Claude Code の自作スキルと hooks、zsh と Zed の設定など、自分�
 | `local-tools/shell/*.zsh` | zsh の設定（シェルの基本・git の短縮・プロンプト・peco）。まとまりごとに選んで `~/.zshrc` から読み込む | `~/.zshrc` から `source` |
 | `local-tools/zed/` | Zed の設定（settings・keymap・tasks、HTML プレビュー、AI 用のコピー） | `~/.config/zed` をフォルダごとリンク |
 
-## 導入手順
-
-```bash
-git clone git@github-personal:Rohiona/portable-dev-environment.git ~/Projects/portable-dev-environment
-```
-
-clone したら、Claude Code に「portable-dev-environment の SETUP.md の手順で導入して」と頼む。[SETUP.md](SETUP.md) は Claude Code が読んで実行するための手順書。スキル・hook・CLAUDE.md の節・zsh と Zed の設定を 1 つずつ説明し、入れるかどうかをユーザーが決めながら、次のことを行う。
-
-- 入れると決めたスキルと hook を、`~/.claude` の下へリンクする。
-- `~/.claude/settings.json` に hook を配線し、statusLine（画面の下の表示）を足す。
-- `~/.claude/CLAUDE.md` に、検索のルール・返答の書き方・差分の URL の節を足す。
-- `~/.config/zed` を、リポジトリの Zed の設定へのリンクにする。
-- `~/.zshrc` から、選んだ zsh の設定を読み込む。peco などの前提のツールは、Homebrew から入れる。
-- 前提のツールがそろっているかを確かめる。
-
-決まったスクリプトではなく手順書にしているのは、環境ごとにパスや入っているツールが違い、既存の設定と合わせる判断が要るため。
-
 ## 前提ツール
+
+pr-review で使うのは CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git、ripgrep です。GitHub の PR には認証済みの `gh` が必要です。[LadybugDB の対応環境と OpenSSL 3](skills/pr-review/references/graph-setup.md#必要な環境)も確認してください。以下はほかの機能の前提です。
 
 | ツール | 使うもの | ないとき |
 |---|---|---|

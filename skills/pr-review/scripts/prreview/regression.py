@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import re
 from collections import Counter
 
-from . import evidence as ev, jest_runner, library_files, snapshot, test_targets
+from . import entry_slice, evidence as ev, jest_policy, jest_runner, library_files, snapshot, test_targets
 from .core import Problem, digest, require
 
 MAX_FILES = 64
@@ -107,7 +107,7 @@ def _judge(rows, code, plan, *, focus=False):
     return "RED"
 
 
-def _experiment(runtime, files, plan, spans, record, baseline=()):
+def _experiment(runtime, files, plan, spans, record, baseline=(), *, route=None):
     rows, code, _ = jest_runner.execute(runtime, files, plan)
     if baseline and Counter(r["fullName"] for r in baseline) - Counter(r["fullName"] for r in rows):
         raise ev.Unavailable("追加前のテストが一部実行されていません。元のケースを維持してください。")
@@ -119,7 +119,12 @@ def _experiment(runtime, files, plan, spans, record, baseline=()):
     record["replay"] = _judge(focused, code, plan, focus=True)
     if record["replay"] != result:
         raise ev.Unavailable("対象だけを別に実行すると結果が変わりました。状態の共有を確認してください。")
+    if route:
+        # A reviewer may cite adjacent JSX. Machine-derived lines are attested too.
+        spans = spans + [(route[k], route[k]) for k in ("read", "decision", "sink")]
     record["lines"] = _paths(coverage, spans)
+    if result == "RED" and route and not entry_slice.check(route, coverage):
+        return "MISSED_ENTRY"
     if not record["lines"]:
         raise ev.Unavailable("対象だけの実行で根拠行の通過を確認できません。対象の処理と模擬範囲を確認してください。")
     return result
@@ -147,10 +152,25 @@ def verify(run, info, tree, item, spec, proof, repo):
     case = proof["jest"] = dict(test=test, name=plan["name"], added="code" in plan, red=False)
     if not repo:
         raise ev.Unavailable("Jest は未実行です。内容を確認した信頼済みのテストだけ --jest-repo で指定してください。")
+    route = entry_slice.resolve(run, info, tree, item)
+    if route:
+        proof["entry"] = route
+        if route.get("gap"):
+            return ev.UNKNOWN, route["gap"]
+        if route["file"] != plan["target"]:
+            return ev.UNKNOWN, f"入口を検査できません。Jest の target に {route['file']} を指定してください。"
     files = _files(run, tree, "repo", plan)
     original = ev.source(run / "input/repo", tree["repo"], test) if test in tree["repo"] else ""
     try:
-        runtime = jest_runner.environment(repo, info["head"], plan["target"], plan.get("modules", []))
+        try:
+            runtime = jest_runner.environment(repo, info["head"], plan["target"], plan.get("modules", []))
+        except (Problem, ValueError, TypeError, KeyError, OSError):
+            # Only a failure of the independent core check can authorize fallback.
+            reason = jest_policy.fixed_failure(repo, info["head"], plan["target"])
+            if reason:
+                case["unavailable"] = reason
+                raise ev.Unavailable(f"Jest の固定依存が使えません。{reason} 同じ指摘・入口と --jest-repo で QuickJS を試せます。") from None
+            raise
         proof["tools"] = runtime[2]
         baseline = []
         if "code" in plan and test in tree["repo"]:
@@ -161,12 +181,15 @@ def verify(run, info, tree, item, spec, proof, repo):
             case["baseline"] = len(rows)
         text = files[test] = original + ("\n" + plan["code"] if "code" in plan else "")
         case["sha256"] = digest(text.encode())
-        result = _experiment(runtime, files, plan, spans, case, baseline)
+        result = _experiment(runtime, files, plan, spans, case, baseline, route=route)
     except ev.Unavailable:
         raise
     except (Problem, ValueError, TypeError, KeyError, OSError) as e:
         reason = str(e)[:180] if isinstance(e, Problem) else "導入版・ファイルとテスト結果を確認してください。"
         raise ev.Unavailable("Jest の実行準備または結果の照合ができません。" + reason) from e
+    if result == "MISSED_ENTRY":
+        return ev.UNKNOWN, (f"Jest は RED ですが、{route['entry']} からの経路を確認できません。"
+                            "通過を確認できない箇所　" + "、".join(route["missing"]))
     if result == "GREEN":
         proof["outcome"] = ev.NOT_SEEN
         return ev.UNKNOWN, "Jest の対象と対照が通りました。この条件で再現せず、他の条件は未確認です。"

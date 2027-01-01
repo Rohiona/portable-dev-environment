@@ -366,8 +366,10 @@ def copy_blobs(folder, trees, names, out):
                     copied[side][path] = sha.decode()
             # The temporary Git object store may disappear before a probe. Keep
             # only resolution metadata, never the lock payload or arbitrary URLs.
+            jest = {}
             react = {
-                side: react_locks.collect(items, copied[side], lambda oid, n: _read_blob(g, oid, n))
+                side: react_locks.collect(items, copied[side], lambda oid, n: _read_blob(g, oid, n),
+                                          jest=jest if side == "repo" else None)
                 for side, items in trees.items()
             }
         finally:
@@ -375,7 +377,7 @@ def copy_blobs(folder, trees, names, out):
             g.stdout.close()
             g.wait(timeout=5)
     require(g.returncode == 0, "Gitの読み取り中にエラーがありました。")
-    return copied, skipped, react
+    return copied, skipped, react, jest
 
 
 def snapshot(folder, info, out, *, tracked=None):
@@ -388,7 +390,7 @@ def snapshot(folder, info, out, *, tracked=None):
     names = sorted(a.keys() | b.keys())
     changed = [k for k in names if a.get(k) != b.get(k)]
     require(changed, "指定範囲に変更がありません。")
-    copied, skipped, react = copy_blobs(folder, {"before": a, "repo": b}, names, out)
+    copied, skipped, react, jest = copy_blobs(folder, {"before": a, "repo": b}, names, out)
     files = [
         f
         for f in changed
@@ -445,7 +447,7 @@ def snapshot(folder, info, out, *, tracked=None):
         out / "inventory.json",
         dict(
             before=dict(inventory.version(info["base"], a, skipped["before"], changes), react=react["before"]),
-            repo=dict(inventory.version(info["head"], b, skipped["repo"], changes), react=react["repo"]),
+            repo=dict(inventory.version(info["head"], b, skipped["repo"], changes), react=react["repo"], jest=jest),
             changes=dict(
                 total=len(changed), included=len(files), excluded=meta["excluded"], ambiguous=ambiguous
             ),

@@ -42,7 +42,7 @@
 
 ## 資料と台本の自動集計
 
-- `traffic.materials` は `start --brief`、`start --focus`、`brief`、`focus`、`related`、`batch`、`context`、`read`、`history` が返した資料の回数と文字数。再取得を含む。画面での省略や、実際にモデルが読んだ範囲は分からない。
+- `traffic.materials` は `start --brief`、`start --focus`、`brief`、`focus`、`related`、`batch`、`context`、`graph`、`read`、`history` が返した資料の回数と文字数。順送りの `submit` や `resume` が返す次の資料と再取得も含む。画面での省略や、実際にモデルが読んだ範囲は分からない。
 - `traffic.plans` は `probe`、`ui-preview`、`compare-dry` ごとの台本提出回数と、読み取れた JSON を詰めて表した文字数。受け付けられなかった回数が `rejected`、そのうち JSON を取り込めなかった回数が `unreadable`。`probe --replay` は新規の提出に含めない。
 - `traffic.plans.probe.revisions` は同じ指摘の同じ版で、前回と異なる JSON を提出した回数。入力検査で拒否された台本も含む。同一内容の再送、キーの並べ替え、識別できない指摘、読み取れない JSON は数えない。指摘と結び付かない試行では書き直しを判定しない。
 - `traffic.from_start` が `false` の場合は計測を始める前の記録がない。自動集計の値は確認できた範囲に限る。これらの文字数・回数はトークンの実測と区別する。
@@ -59,3 +59,7 @@
 - `questions` は機械の問いと回答。`findings` に対応する指摘 ID が並ぶ。問いの「未確認」と候補の検証結果の「未確認」は別に数える。
 - `omitted` は候補から外した項目。`questions` と `omitted` の項目が後から候補に戻った場合は `restored_to` に復帰先の ID が残る。現在の候補外の件数は `counts.excluded`。最上位の `excluded` は資料に収録されなかったファイル数を表す。
 - `aliases` は重複した提出の `key` と統合先の指摘 ID（`target`）。指摘の件数には足さない。
+
+## 検証手段の内訳
+
+`usage ID` の `traffic.plans.probe.methods` は入力した台本ごとの操作数と拒否数。拒否時も方式を数え、本文は保存しない。`--replay` を含む検証記録は `verification` で別に集計する。`jest_attempts` は Jest の台本が記録された件数、`jest_red` は指定した比較と実行経路を確認できた件数、`quickjs_fallbacks` は理由付きで QuickJS に切り替えた件数。いずれも試行数で、最終的な指摘数は `list ID` で確認する。

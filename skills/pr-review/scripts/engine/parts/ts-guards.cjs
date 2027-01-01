@@ -419,7 +419,7 @@ function analyze(root, text, beforeRoot) {
   }
   return result
 }
-module.exports = { analyze, collect, parseChanges }
+module.exports = { analyze, collect, parseChanges, skip }
 if (require.main === module) {
   const [root, diff, beforeRoot] = process.argv.slice(2)
   process.stdout.write(JSON.stringify(analyze(root, fs.readFileSync(diff, "utf8"), beforeRoot)))

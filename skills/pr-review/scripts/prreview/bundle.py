@@ -47,6 +47,16 @@ def display(pages, command, number, budget):
 def shared(run, plan):
     root = run / "input"
     topics = ["overview"]
+    if "extraction" in plan:
+        if "graph" in plan:
+            from .graph import check_plan
+
+            check_plan(run, plan)
+    else:
+        if "graph" in plan:
+            topics.append("graph")
+        if plan.get("impact", {}).get("jsx"):
+            topics.append("index")
     if plan.get("guide"):
         topics.append("guide")
     topics.append("claims")
@@ -69,8 +79,13 @@ def shared(run, plan):
     return blocks
 
 
-def format_text():
-    return (ROOT.parent / "references/submit.md").read_text(encoding="utf8").strip()
+def format_text(plan=None):
+    name = "extract-submit.md" if plan and "extraction" in plan else "submit.md"
+    if plan and plan.get("extraction",{}).get("delivery") == "ordered":
+        name = "ordered-submit.md"
+    from . import nine
+    base = (ROOT.parent / "references" / name).read_text(encoding="utf8").strip()
+    return base + ("\n\n" + nine.guide() if plan and nine.enabled(plan) else "")
 
 
 def join(blocks):
@@ -158,8 +173,15 @@ def with_preview(run, plan, blocks, budget, part=None):
 def initial(run, budget=BUDGET):
     plan = load(run / "input/plan.json")
     blocks = shared(run, plan)
+    if "extraction" in plan:
+        for topic in ("questions", "extract"):
+            blocks.append((topic, prepare.context_text(run, topic, plan)))
+        blocks.append(("format", format_text(plan)))
+        return compact(plan, blocks)
     for topic in ["units", "questions", *(p["id"] for p in plan["packets"])]:
         blocks.append((topic, prepare.context_text(run, topic, plan)))
+    if "impact" in plan:
+        blocks.append(("impact", prepare.context_text(run, "impact", plan)))
     blocks.append(("format", format_text()))
     return with_preview(run, plan, blocks, budget)
 
@@ -171,6 +193,10 @@ def brief(run, number=1, budget=BUDGET):
 
 def related_page(run, part, index, number, budget):
     plan = load(run / "input/plan.json")
+    if "extraction" in plan:
+        from .graph import expand
+
+        plan = expand(run)
     cmd = "pr-review related " + run.name + (" " + part if part else "")
     if index:
         cmd += " --index"

@@ -98,12 +98,11 @@ function describe(d, file) {
   return { scope, checks: [...checks], calls: [...calls.values()], exits: [...exits], gaps: [...gaps] }
 }
 
-function createBefore(beforeRoot) {
-  if (!beforeRoot) return () => undefined
+// Both JSX comparisons and the value slicer need the same bounded, local-only reader.
+function createBeforeSource(beforeRoot) {
+  if (!beforeRoot) return () => ({ absent: true })
   const root = path.resolve(beforeRoot)
-  const current = new WeakMap(),
-    previous = new Map(),
-    summaries = new WeakMap()
+  const previous = new Map()
   let sources,
     bytes = 0
   function load(file) {
@@ -120,45 +119,56 @@ function createBefore(beforeRoot) {
     const full = path.join(root, file)
     try {
       sources ??= indexSnapshot(root).sources
-      if (!sources.has(full)) return missing("変更前の同じファイルがないか対象外")
+      if (!sources.has(full)) return { absent: true }
       const size = fs.lstatSync(full).size
       if (size > 2 * 1024 * 1024 || bytes + size > MAX_BYTES)
         return missing("変更前のファイル容量が上限を超えた")
       bytes += size
       const sf = ts.createSourceFile(full, fs.readFileSync(full, "utf8"), ts.ScriptTarget.ESNext, true)
       if (sf.parseDiagnostics.length) return missing("変更前の構文が不明")
-      return { names: declarations(sf) }
+      return { sf }
     } catch {
       return missing("変更前のファイルを読み取れない")
     }
   }
 
+  return (file) => {
+    if (!previous.has(file)) {
+      if (previous.size >= MAX_FILES) return missing("変更前のファイル数が上限を超えた")
+      previous.set(file, load(file))
+    }
+    return previous.get(file)
+  }
+}
+
+function createBefore(beforeRoot) {
+  if (!beforeRoot) return () => undefined
+  const read = createBeforeSource(beforeRoot)
+  const names = new WeakMap(),
+    summaries = new WeakMap()
   return function old(call, file) {
     const sf = call.getSourceFile()
     const source = sf.fileName.split(path.sep).join("/")
     if (typeof file !== "string" || (source !== file && !source.endsWith("/" + file)))
       return missing("変更後のファイルとパスが一致しない")
     if (sf.parseDiagnostics.length) return missing("変更後の構文が不明")
-    if (!current.has(sf)) current.set(sf, declarations(sf))
+    if (!names.has(sf)) names.set(sf, declarations(sf))
     const d = ts.findAncestor(call, (n) => topVariable(n) || (ts.isFunctionDeclaration(n) && n.parent === sf))
-    if (!d?.name || !ts.isIdentifier(d.name) || current.get(sf).get(d.name.text) !== d)
+    if (!d?.name || !ts.isIdentifier(d.name) || names.get(sf).get(d.name.text) !== d)
       return missing("変更後のトップレベルの関数・定数を一意に特定できない")
     const rootExpr = expressionOf(d)
     for (let p = call.parent; p && p !== d; p = p.parent) {
       if ((ts.isFunctionLike(p) && p !== rootExpr) || ts.isClassLike(p))
         return missing("入れ子の呼び出しに対応する変更前の範囲が不明")
     }
-    if (!previous.has(file)) {
-      if (previous.size >= MAX_FILES) return missing("変更前のファイル数が上限を超えた")
-      previous.set(file, load(file))
-    }
-    const result = previous.get(file)
-    if (!result.names) return result
-    const prior = result.names.get(d.name.text)
+    const { sf: earlier, gaps } = read(file)
+    if (!earlier) return gaps ? { gaps } : missing("変更前の同じファイルがないか対象外")
+    if (!names.has(earlier)) names.set(earlier, declarations(earlier))
+    const prior = names.get(earlier).get(d.name.text)
     if (!prior) return missing("変更前の同名の関数・定数を一意に特定できない")
     if (!summaries.has(prior)) summaries.set(prior, describe(prior, file))
     return summaries.get(prior)
   }
 }
 
-module.exports = { createBefore }
+module.exports = { createBefore, createBeforeSource }

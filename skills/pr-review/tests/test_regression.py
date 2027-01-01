@@ -8,7 +8,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from prreview import evidence as ev, jest_runner, regression, core, improvements
+from prreview import evidence as ev, jest_runner, regression, core, improvements, test_targets
 
 
 def result(name, fail=False, actual=1):
@@ -72,6 +72,134 @@ class Verification(TestCase):
         self.execute.side_effect = batches
         ev.record(self.run, self.board, "chat-1", self.spec, replay=replay, jest_repo=repo)
         return ev.history(self.run, self.board)["chat-1"]
+
+    def prepare_jsx(self):
+        target = "src/View.tsx"
+        self.write(target, """export const View = ({value}) => {
+  const title = value.title
+  return <Tag title={title}/>
+}
+export const Tag = ({title}) => {
+  const kind = classify(title)
+  if (kind !== 'skip') send(title)
+  return null
+}""")
+        self.plan.update(target=target, test="src/View.test.tsx", code="test()")
+        self.item["body"]["refs"] = ["repo/src/View.tsx:6-7", "src/count.ts:2"]
+        site = "repo/src/View.tsx:6"
+        row = dict(id="S9", ref=site, inputs=[
+            dict(ref="repo/src/View.tsx:3", kind="JSX の呼び出し元"),
+            dict(ref="repo/src/View.tsx:2", kind="定数の宣言")],
+            routes=[dict(value=v, ends=[
+                dict(kind="呼出候補", ref="repo/src/View.tsx:7", label="send")])
+                for v in ("left", "right")])
+        question = dict(category="return-use", trace=[dict(ref=site, sliceId="S9")],
+                        pairs=[["left", "right"]])
+        self.commit_plan(dict(questions=[question], slices=[row]))
+        journal = self.run/"review/chat/out.jsonl"
+        journal.parent.mkdir(parents=True)
+        core.log(journal, dict(self.item, key="first", t="finding"))
+        core.log(journal, dict(t="alias", id="chat-1", key="second"))
+        core.log(journal, dict(t="check", id="問い1", findings=["second"]))
+
+    def commit_plan(self, data):
+        path = self.run/"input/plan.json"
+        core.atomic(path, data)
+        self.sync()
+        self.info["artifacts"]["plan.json"] = core.digest(path.read_bytes())
+        core.atomic(self.run/"source.json", self.info)
+
+    @staticmethod
+    def coverage(parent=True, missed=0):
+        lines = [1, 2, 6, 7]
+        return dict(fnMap={"0":dict(loc=dict(start=dict(line=1)))}, f={"0":int(parent)},
+                    statementMap={str(i):dict(start=dict(line=i)) for i in lines},
+                    s={str(i):int(i != missed) for i in lines})
+
+    def test_jsx_only_focused_execution_counts_and_retry_clears_task(self):
+        self.prepare_jsx()
+        hint = test_targets.render(self.run, self.board, "chat-1")
+        for term in ("S9", "View", "Tag", "value.title", "7行 send"):
+            self.assertIn(term, hint)
+        rows, code, _ = batch()
+        full = rows, code, self.coverage()
+        # The control visited the real entry. Only the child was executed by the failing test.
+        direct = self.verify(full, (rows[:1], code, self.coverage(False, 2)))
+        self.assertEqual(direct["state"], ev.UNKNOWN)
+        self.assertFalse(direct["proof"]["jest"]["red"])
+        self.assertEqual(direct["proof"]["entry"]["missing"], ["入口の関数", "入力の取得"])
+        self.assertIn("View", direct["improvement"]["setup"])
+        self.assertIn("Tag", ev.show(direct))
+        self.plan["code"] = "testEntry()"
+        through = self.verify(full, (rows[:1], code, self.coverage()))
+        self.assertEqual(through["state"], ev.CONDITIONAL)
+        self.assertEqual(through["proof"]["entry"]["missing"], [])
+        self.assertIn("入口 View", ev.show(through))
+        self.assertEqual(improvements.tasks(self.run, self.board, ev.history(self.run,self.board)), [])
+
+    def test_machine_lines_carry_the_check_if_only_adjacent_jsx_was_cited(self):
+        self.prepare_jsx()
+        self.item["body"]["refs"] = ["repo/src/View.tsx:8"]
+        rows, code, _ = batch(focus=True)
+        proof = self.verify(batch(), (rows, code, self.coverage()))
+        self.assertEqual(proof["state"], ev.CONDITIONAL)
+        self.assertEqual(proof["proof"]["jest"]["lines"], [2, 6, 7])
+        child_only = self.verify(batch(), (rows, code, self.coverage(False)))
+        self.assertEqual(child_only["state"], ev.UNKNOWN)
+        self.assertIn("入口の関数", child_only["reason"])
+
+    def test_jsx_coverage_must_include_function_and_all_three_statements(self):
+        self.prepare_jsx()
+        route = test_targets.discover(self.run,self.info,self.tree,self.item)["entry"]
+        for coverage in (self.coverage(False), self.coverage(missed=2),
+                         self.coverage(missed=6), self.coverage(missed=7), {}):
+            with self.subTest(coverage=coverage):
+                self.assertFalse(regression.entry_slice.check(dict(route), coverage))
+        self.assertTrue(regression.entry_slice.check(dict(route), self.coverage()))
+        other = self.coverage(False)
+        other["fnMap"]["1"] = other["fnMap"]["0"]
+        other["f"]["1"] = 1
+        self.assertFalse(regression.entry_slice.check(dict(route), other))
+
+    def test_jsx_screen_fallback_does_not_accept_internal_child(self):
+        self.prepare_jsx()
+        proof = {}
+        state, message = ev.evaluate(self.run, self.info, self.item, {
+            "ui": {"entry": "src/View.tsx", "symbol": "Tag"},
+        }, proof)
+        self.assertEqual(state, ev.UNKNOWN)
+        self.assertIn("入口 View", message)
+        self.assertEqual(proof["entry"]["exportedAs"], "View")
+        with patch("prreview.screen.verify", return_value=(ev.CONDITIONAL, "matched")) as screen:
+            state, _ = ev.evaluate(self.run, self.info, self.item, {
+                "ui": {"entry": "src/View.tsx", "symbol": "View"},
+            }, {})
+        self.assertEqual(state, ev.CONDITIONAL)
+        screen.assert_called_once()
+
+    def test_jsx_no_bypass_by_target_or_ambiguous_trace(self):
+        self.prepare_jsx()
+        self.plan["target"] = "src/count.ts"
+        self.assertIn("target", self.verify()["reason"])
+        self.plan["target"] = "src/View.tsx"
+        plan = core.load(self.run/"input/plan.json")
+        for route in plan["slices"][0]["routes"]:
+            route["ends"].append(dict(kind="呼出候補", ref="repo/src/View.tsx:7", label="also"))
+        self.commit_plan(plan)
+        self.assertIn("複数", self.verify()["reason"])
+        self.environment.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_jsx_limits_to_the_current_question_and_checks_attestation(self):
+        self.prepare_jsx()
+        log = self.run/"review/chat/out.jsonl"
+        core.log(log, dict(t="check", id="問い1", findings=[]))
+        self.assertNotIn("entry", test_targets.discover(self.run,self.info,self.tree,self.item))
+        core.log(log, dict(self.item, key="first", t="finding", restored="問い1"))
+        self.assertEqual(test_targets.discover(self.run,self.info,self.tree,self.item)["entry"]["entry"], "View")
+        (self.run/"input/plan.json").write_text("{}")
+        with self.assertRaises(core.Problem):
+            self.verify()
 
     def test_existing_case_and_fresh_authorization_for_replay(self):
         r = self.verify(batch(), batch(focus=True))

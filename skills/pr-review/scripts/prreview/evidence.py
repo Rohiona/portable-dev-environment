@@ -553,25 +553,35 @@ def lock_control(run, info, tree, item, spec, proof):
     )
 
 
-def linked_checks(run,info,item):
-    """Bind only the explicit finding keys returned for mandatory questions."""
-    if not item.get("id") or "dry.json" not in info.get("artifacts",{}):
+def linked_questions(run, plan, item):
+    """Resolve explicit links from the latest answers, including aliases and restored questions."""
+    events = lines(run / "review/chat/out.jsonl")
+    linked = {k for k, x in registered(events).items() if x["id"] == item["id"]}
+    latest = {x["id"]: x for x in events if x["t"] == "check"}
+    restored = {x["restored"] for x in events if x["t"] == "finding"
+                and x["id"] == item["id"] and x.get("restored")}
+    return [q for i, q in enumerate(plan["questions"], 1)
+            if (q.get("category") == "return-use" and f"問い{i}" in restored)
+            or linked.intersection(latest.get(f"問い{i}", {}).get("findings", []))]
+
+
+def linked_checks(run, info, item):
+    if not item.get("id") or "dry.json" not in info.get("artifacts", {}):
         return set()
-    plan=artifact(run,info,"plan.json")
-    events=lines(run/"review/chat/out.jsonl")
-    linked={key for key,x in registered(events).items() if x["id"]==item["id"]}
-    latest={x['id']:x for x in events if x["t"]=="check"}
-    return {q["reviewKey"] for i,q in enumerate(plan["questions"],1)
-            if q.get("reviewKey") and linked.intersection(latest.get(f"問い{i}",{}).get("findings",[]))}
+    plan = artifact(run, info, "plan.json")
+    return {q["reviewKey"] for q in linked_questions(run, plan, item) if q.get("reviewKey")}
 
 
-def evaluate(run, info, item, spec, proof, *, jest_repo=None):
+def evaluate(run, info, item, spec, proof, *, jest_repo=None, previous=None):
     tree = artifact(run, info, "tree-id.json")
     body = item["body"]
     for ref in body["refs"]:
         cite(run, info, tree, ref)
     if "blocked" in spec:
         fields(spec, ("blocked", "setup"))
+        if jest_repo:
+            from . import jest_policy
+            jest_policy.blocked(run, info, item, previous)
         return UNKNOWN, clean(spec["blocked"]) + "　次に必要な準備　" + clean(spec["setup"])
     linked=linked_checks(run,info,item)
     if linked:
@@ -606,6 +616,21 @@ def evaluate(run, info, item, spec, proof, *, jest_repo=None):
     if "ci" in spec:
         return lock_control(run, info, tree, item, spec, proof)
     proof["tools"] = versions()
+    if "ui" in spec or "entry" in spec:
+        from . import entry_slice
+        route = entry_slice.resolve(run, info, tree, item)
+        if route:
+            proof["entry"] = route
+            if "gap" in route:
+                return UNKNOWN, route["gap"]
+            ui = spec.get("ui", {})
+            if (not isinstance(ui, dict) or ui.get("entry") != route["file"]
+                    or ui.get("symbol", "default") != route["exportedAs"]):
+                return UNKNOWN, f"画面の入口 {route['entry']} から検証してください。"
+        from . import jest_policy
+        ui = spec.get("ui", spec)
+        require(isinstance(ui, dict), "検証の入口を確認してください。")
+        proof["fallback"] = jest_policy.allow(run, info, ui.get("entry"), previous, jest_repo)
     if "ui" in spec:
         from .screen import verify
         return verify(run, info, tree, item, spec, proof)
@@ -674,6 +699,16 @@ def show(row):
         s.append(f"Jest {origin} {case['test']}　{case['name']}")
         if case.get("red"):
             s.append(f"RED　期待 {case['expected']}、観測 {case['received']}")
+    route = proof.get("entry")
+    if route and "entry" in route:
+        if route.get("checks") and not route["missing"]:
+            s.append(f"入口 {route['entry']} の実行、{route['read']}行の入力、"
+                     f"{route['decision']}行の判定、{route['sink']}行の呼び出しを確認")
+        elif row["state"] == UNKNOWN:
+            from .entry_slice import hint
+            s.append(hint(route))
+    if fallback := proof.get("fallback"):
+        s.append("QuickJS の使用理由 " + fallback["reason"])
     if spec.get("condition"):
         s.append("前提条件 " + spec["condition"])
     if spec.get("mock_basis"):
@@ -767,8 +802,7 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None, jes
             )
         try:
             safe_bytes(spec)
-            require(jest_repo is None or "jest" in spec, "--jest-repo は Jest 検証だけに指定してください。")
-            verdict, reason = evaluate(run, info, item, spec, proof, jest_repo=jest_repo)
+            verdict, reason = evaluate(run, info, item, spec, proof, jest_repo=jest_repo, previous=prev)
         except (KeyError, TypeError, ValueError, OSError) as e:
             raise Problem("検証データや実行環境を確認してください。" + GUIDE) from e
         except Unavailable as exc:

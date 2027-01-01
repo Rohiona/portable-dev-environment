@@ -4,7 +4,7 @@ import json
 from pathlib import PurePosixPath
 import re
 
-from . import evidence
+from . import entry_slice, evidence
 from .core import ENGINE, Problem, load, node_env, require, run_child
 from .snapshot import allowed
 
@@ -94,7 +94,11 @@ def discover(run, info, tree, item):
                 sorted(ranked.items(), key=lambda pair: (pair[1][0], pair[0])) if why]
         if len(rows) > MAX_RESULTS:
             warnings.append(f"候補は{len(rows)}件です。上位{MAX_RESULTS}件のみ表示します。")
-    return dict(targets=targets, tests=rows[:MAX_RESULTS], warnings=warnings)
+    result = dict(targets=targets, tests=rows[:MAX_RESULTS], warnings=warnings)
+    route = entry_slice.resolve(run, info, tree, item)
+    if route:
+        result["entry"] = route
+    return result
 
 
 def render(run, b, key):
@@ -104,6 +108,11 @@ def render(run, b, key):
     result = discover(run, info, evidence.artifact(run, info, "tree-id.json"), item)
     lines = [f"{key}　関連テスト候補　収録した変更後の JS・TS の参照を最大3段まで追跡",
              "対象　" + ("、".join(result["targets"]) or "なし")]
+    if "entry" in result:
+        lines.append(entry_slice.hint(result["entry"]))
+    from . import jest_policy
+    if jest_policy.applicable(run, info, item["body"]["refs"]):
+        lines.append("動作は Jest 優先。既存ケースか追加ケースを指定し、固定依存が使えないと確認できた場合だけ QuickJS に切り替えます。")
     lines.extend(f"repo/{t['path']}　{t['reason']}" for t in result["tests"])
     if not result["tests"]:
         lines.append("候補を検出できませんでした。テストが存在しないとは限りません。")

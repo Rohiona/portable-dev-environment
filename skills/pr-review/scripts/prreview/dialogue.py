@@ -168,19 +168,38 @@ def status(run):
     # Unconfirmed and refuted items have neither an answer nor a question.
     unanswered = len(open_items) - states.count(evidence.UNKNOWN) - states.count(evidence.REFUTED)
     result = [describe(run)]
+    if "reviews" in c:
+        counts = c["review_counts"]
+        reviewed = sum(counts.values())
+        total = reviewed + len(c["reviews"])
+        result.append(f"カード判定 {reviewed}/{total}件　論点 {counts.get('論点', 0)}件、"
+                      f"未確認 {counts.get('未確認', 0)}件、対象外 {counts.get('対象外', 0)}件、"
+                      f"設計相談 {c['consultations']}件。")
+    if "viewProgress" in c:
+        progress = c["viewProgress"]
+        result.append(f"9観点の記録 {progress['recorded']}/{progress['expected']}件　"
+                      f"うち未確認 {progress['outcomes'].get('未確認', 0)}件。")
     if not (run / "done.json").exists():
         result.append(
             "受付中。" + ("finish に進めます。" if c["ready"] else "まだ確認が必要です。")
         )
-        if not c["about"]:
+        if c.get("stepPending"):
+            result.append(f"次の対象 {c['stepPending']}　pr-review brief {run.name} で再表示。")
+        elif not c["about"]:
             result.append("未提出　変更の概要と前提")
         for key, label in (
             ("remaining", "未確認の差分"),
+            ("reviews", "未判定のカード"),
             ("questions", "未回答の問い"),
+            ("groups", "8観点が未提出の組"),
+            ("comparisons", "未判定の比較"),
             ("pending", "入力不備"),
         ):
-            if c[key]:
-                result.append(label + "　" + "、".join(c[key]))
+            if c.get(key):
+                if "stepPending" in c and key in ("reviews", "questions"):
+                    result.append(f"{label} {len(c[key])}件")
+                else:
+                    result.append(label + "　" + "、".join(c[key]))
     result.append(
         f"未回答 {unanswered}件、保留 {held}件、判断済み {len(answers) - held}件、"
         f"未確認の論点 {len(unresolved)}件、候補外 {excluded}件。"

@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from . import evidence, improvements, intake
+from . import axes, evidence, improvements, intake, nine
 from .core import digest, lines, load, require, validated_board
 
 CONFIRMED = "確認済み"
@@ -161,6 +161,10 @@ def build(run):
     expected = info.get("artifacts", {}).get("plan.json")
     require(not expected or digest(path.read_bytes()) == expected, "入力の解析記録が変わっています。")
     plan = load(path)
+    if "graph" in plan and "extraction" not in plan:
+        # Extracted runs check both plan and graph in intake.current below.
+        from .graph import check_file
+        check_file(run, info)
     b = validated_board(run)
     findings, keys, checks, restored, aliases, omitted = _sources(run, plan, b, info)
     declared = load(run / "done.json").get("n")
@@ -208,6 +212,21 @@ def build(run):
                 questions=questions, omitted=notes, aliases=merged)
     expected_ids = dict(findings=list(findings), questions=list(checks),
                         omitted=list(omitted), aliases=list(aliases))
+    if "extraction" in plan or "impact" in plan:
+        work = lines(run / "work.jsonl")
+        data.update(axes.report(plan, work, keys, intake.EMPTY_REASON))
+        expected_ids["consultations"] = [c for row in work for c in row.get("consultations", {})]
+    if "extraction" in plan:
+        expected_ids["reviews"] = [card["id"] for card in plan["extraction"]["cards"]]
+        if nine.enabled(plan):
+            data.update(nine.report(plan, work, keys, intake.EMPTY_REASON))
+            expected_ids["views"] = nine.ids(plan)
+            view_counts(data)
+    if "impact" in plan:
+        if index := plan["impact"].get("jsx"):
+            expected_ids["comparisons"] = [r["id"] for r in index["comparisons"]]
+            expected_ids["references"] = [r["id"] for r in index["references"]]
+        expected_ids["assessments"] = [g["id"] + k for g in plan["impact"]["groups"] for k in axes.AXES]
     verify_ids(data, expected_ids)
     return data
 
@@ -216,6 +235,28 @@ def verify_ids(data, expected):
     for key, ids in expected.items():
         field = "key" if key == "aliases" else "id"
         reconcile(key, ids, (row[field] for row in data[key]))
+        if key == "views":
+            require(ids == [row["id"] for row in data[key]], "9観点の記録順が一致しません。")
+
+
+def view_counts(data):
+    progress = data["viewProgress"]
+    rows = data["views"]
+    counts = Counter(row["result"] for row in rows)
+    require(not progress["missing"] and progress["expected"] == progress["recorded"] == len(rows)
+            and counts.keys() <= {"論点", "未確認", "懸念なし", "対象外"}
+            and counts == Counter(progress["outcomes"]), "9観点の記録と集計が一致しません。")
+    return counts
+
+
+def view_text(row):
+    text = f"{row['id']} {row['label']}　{row['note']}"
+    if row["targets"]:
+        text += "　対応 " + "、".join(row["targets"])
+    refs = row["refs"]
+    if refs:
+        text += "　根拠 " + refs[0] + (f" ほか{len(refs) - 1}件" if len(refs) > 1 else "")
+    return text
 
 
 def note_text(row):
@@ -304,6 +345,60 @@ def render(data):
     section("aliases", "重複の統合先", data["aliases"],
             lambda r: "{key} → {target}　{reason}".format(**r))
     section("questions", "機械の問いと回答", data["questions"], note_text)
+    if "impact" in data:
+        emitted["assessments"] = []
+        out.append("\n" + data["impact"]["summary"])
+        out.extend(axes.warnings(data["impact"]["gaps"]))
+    if "extraction" in data:
+        emitted["reviews"] = []
+        coverage = data["extraction"]["coverage"]
+        out.append(f"\n抽出カード {len(data['reviews'])}件　変更 {coverage['files']}ファイル"
+                   f"（追加 {coverage['added']}行、削除 {coverage['deleted']}行）。"
+                   f"解析の未解決 {coverage['gaps']}件、未割当 {coverage['unassigned']}件。")
+        if "dryShapes" in coverage:
+            out.append(f"DRYの構文比較 {coverage['dryShapes']}組。全箇所は context {data['run']} dry で確認できます。")
+        scope = "9観点はカードと問いごとに記録します。" if "viewProgress" in data else "判定はカード単位です。"
+        out.append(f"{scope}元の資料は context {data['run']} ledger、"
+                   f"各カードの根拠は context {data['run']} E番号 で確認できます。")
+    if "viewProgress" in data:
+        progress = data["viewProgress"]
+        counts = view_counts(data)
+        out.append(f"\n9観点の記録 {progress['recorded']}/{progress['expected']}件　"
+                   f"論点 {counts['論点']}件、未確認 {counts['未確認']}件、"
+                   f"懸念なし {counts['懸念なし']}件、対象外 {counts['対象外']}件。")
+        out.append(f"懸念なし・対象外は件数のみ表示します。全件の理由と根拠は pr-review list {data['run']} --json で確認できます。")
+        emitted["views"] = []
+        for outcome in ("論点", "未確認"):
+            section("views", "9観点・" + outcome,
+                    [r for r in data["views"] if r["result"] == outcome], view_text)
+        details = (r["id"] for r in data["views"] if r["result"] not in ("懸念なし", "対象外"))
+        reconcile("9観点の明細", details, emitted.pop("views"))
+    if "consultations" in data:
+        emitted["consultations"] = []
+        section("consultations", "設計相談（対応要否と時期は相談）", data["consultations"],
+                lambda r: f"{r['id']}　{r['text']}　関連 " + "、".join(r["sources"]))
+    if "extraction" in data:
+        for result in axes.RESULTS:
+            section("reviews", "カード・" + result,
+                    [r for r in data["reviews"] if r["result"] == result],
+                    lambda r: f"{r['id']} {r['file']}　{r['reason']}"
+                    + ("　" + "、".join(r["targets"]) if r["targets"] else ""))
+    if "impact" in data:
+        if "jsx" in data:
+            emitted.update(comparisons=[], references=[])
+            out.append(data["jsx"]["summary"])
+            for result in axes.RESULTS:
+                section("comparisons", "比較・" + result,
+                        [r for r in data["comparisons"] if r["result"] == result],
+                        lambda r: f"{r['entry']} {r['id']}　{r['reason']}　" + "、".join(r["targets"]))
+            section("references", "参考（判定対象外）", data["references"],
+                    lambda r: f"{r['id']}　{r['reason']}")
+            out.append(f"比較の両側の根拠は context {data['run']} R番号 または V番号で確認できます。")
+        for result in axes.RESULTS:
+            section("assessments", "観点別の判断・" + result,
+                    [r for r in data["assessments"] if r["result"] == result],
+                    lambda r: f"{r['id']} {r['axis']}　" + "、".join(r["targets"]) +
+                    f"　{r['reason']}　" + "、".join(r["refs"]))
     verify_ids(data, emitted)
     out.append(f"\n全件照合　掲載漏れ 0件　処理結果なし {n['pending']}件")
     return "\n".join(out)
