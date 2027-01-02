@@ -9,7 +9,7 @@ from collections import defaultdict
 
 import json
 
-from . import contract_graph, extraction
+from . import contract_graph, extraction, library_evidence
 
 # Includes the final edge from the last step to the call.
 MAX_RELATIONSHIPS = 42
@@ -21,7 +21,7 @@ V1_RELATIONS = frozenset("""
     CONTAINS_DECISION OWNS RELATED_GROUP SUPPORTS ON_TAG SOLE_CHILD_OF CHILD_OF
     COMPARES PAIRS_SITE LISTS
 """.split())
-RELATIONS = V1_RELATIONS | contract_graph.RELATIONS | extraction.RELATIONS | frozenset("""
+RELATIONS = V1_RELATIONS | library_evidence.RELATIONS | contract_graph.RELATIONS | extraction.RELATIONS | frozenset("""
     REVIEW_ORIGIN REVIEW_ITEM REVIEW_DETAIL REVIEW_MEMBER REVIEW_HEADING REVIEW_ROOT
     REVIEW_PAIR REVIEW_ROUTE REVIEW_PROOF REVIEW_PARENT_OF REVIEW_SLICE REVIEW_FILE
     REVIEW_PACKET REVIEW_SITE

@@ -21,6 +21,8 @@ function scan(stage, side) {
     const resolve = ctx && makeResolver(ctx, files)
     const graph = { ...syntax, edge: output.edge, resolve, localDecl }
     stats.unlinked = links(graph)
+    // Reuse the actual symbols and offsets emitted into the revision graph.
+    stats.libraryCalls = require("./library-calls.cjs").collect(graph, snapshot.changes)
     stats.states = state(graph)
     stats.resolutionLimits = resolve?.limits || 0
     stats.elapsed = (Date.now() - started) / 1000

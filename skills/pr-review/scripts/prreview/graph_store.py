@@ -52,7 +52,7 @@ def connection(file, *, read_only=True):
 
 def _bulk(conn, table, rows):
     # The worker owns the temporary directory; only constant table names enter COPY.
-    require((table in ("V", "INDEXES_AST") or table in RELATIONS) and re.fullmatch("[A-Z_]+", table),
+    require((table in ("V", "INDEXES_AST", "CALL_AT") or table in RELATIONS) and re.fullmatch("[A-Z_]+", table),
             "グラフの表名が不正です。")
     filename = table + ".csv"
     with open(filename, "x", encoding="utf8", newline="") as output:
@@ -107,6 +107,9 @@ def materialize(file, graphs, *, stage=None, spec=None):
                     conn, "MATCH (n:Ast) WHERE n.kind='File' RETURN n.file,n.id") if name in paths]
                 if rows:
                     _bulk(conn, "INDEXES_AST", rows)
+                if "library_scope/root" in graphs[1].vertices:
+                    from .library_evidence import bind_calls
+                    bind_calls(conn, graphs[1], pk)
                 execute(conn, "CHECKPOINT")
                 return stored
         finally:

@@ -50,6 +50,8 @@ def parser():
     )
     new.add_argument("--graph", action="store_true",
                      help="LadybugDB から変更の要点と機械の問いを抽出する。詳細は必要時に取得")
+    new.add_argument("--evidence-steps", action="store_true",
+                     help="試行用。--graph の順送りで根拠ごとの確認を必須にする")
     new.add_argument("--impact", action="store_true",
                      help="従来形式で変更前後の値の流れ・JSX の目次と8観点の確認資料を作る")
     new.add_argument("--new", action="store_true", help="同じ版でも、新しいレビューとして開始")
@@ -100,7 +102,7 @@ def parser():
         "topic",
         nargs="?",
         default="overview",
-        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / graph / contracts / whole / Q1 / extract / E1 / views / ledger / impact / G01 / index / I01 / R001 / references / V001 / guide / P1 … / claims / units / questions",
+        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / graph / contracts / whole / libs / Lib1 / Q1 / extract / E1 / views / ledger / impact / G01 / index / I01 / R001 / references / V001 / guide / P1 … / claims / units / questions",
     )
     q.add_argument("--page", type=int, default=1)
     command("read", "変更前後の行を取り出す").add_argument(
@@ -335,11 +337,16 @@ def _dispatch(args):
                     current = sequence.pending(plan, work, run=run)
                     require(wanted == current or any(row.get("step", {}).get("id") == wanted for row in work),
                             "先の問いはまだ提示されていません。brief ID で続行してください。")
-            if re.fullmatch("E[1-9][0-9]*", args.topic):
+            card = args.topic
+            if re.fullmatch("Lib[1-9][0-9]*", card):
+                card = next((c["id"] for c in plan["extraction"]["cards"]
+                             if any(l["id"] == args.topic for l in c.get("libraries", []))), "")
+                require(card, "この外部実装の番号はありません。")
+            if re.fullmatch("E[1-9][0-9]*", card):
                 with lock(run / "review/.lock"):
                     records = lines(run / "work.jsonl")
                     step = sequence.pending(plan, records, run=run)
-                    require(args.topic == step or any(args.topic in r.get("reviews",{}) for r in records),
+                    require(card == step or any(card in r.get("reviews",{}) for r in records),
                             "先のカードはまだ提示されていません。brief ID で続行してください。")
         return prepare.context(run, args.topic, args.page)
     if c == "compare-dry":

@@ -333,6 +333,10 @@ def describe(run, info, plan):
         lines.append(f"各カードと各問いに{len(nine.labels(plan))}観点を提出します。合計{count['viewCount']}欄。概要は前提の確認だけです。")
     if "dryShapes" in count:
         lines.append(f"DRYの構文比較 {count['dryShapes']}組。全箇所は context {run.name} dry で確認できます。")
+    if "evidenceSteps" in plan:
+        packets = plan["evidenceSteps"]
+        lines.append(f"根拠の事前確認 {sum(len(p['items']) for p in packets)}件（{len(packets)}回）。"
+                     "K番号を順に確認してから担当の判定に進みます。")
     if ex.get("delivery") == "ordered":
         lines.append(f"順送り。pr-review brief {run.name} で現在の項目を取得。受理すると次の1件が届きます。")
     if count["unassigned"]:
@@ -371,6 +375,9 @@ def text(ex, topic):
                              ("戻り値","outcomes"), ("テスト内の参照","tests"), ("比較候補","peers")):
             if c[field]:
                 block.append("  "+label+"　"+" ｜ ".join(c[field]))
+        if c.get("libraries"):
+            from . import library_evidence
+            block.extend(library_evidence.card_text(c["libraries"]))
         if c.get("dryShapes"):
             block.append("  F・DRY　同じ規則を別々に直す必要があるかを両側から確認。"
                          "共通処理の利用や偶然の一致も含みます。全箇所は context ID dry。")

@@ -175,6 +175,9 @@ def status(run):
         result.append(f"カード判定 {reviewed}/{total}件　論点 {counts.get('論点', 0)}件、"
                       f"未確認 {counts.get('未確認', 0)}件、対象外 {counts.get('対象外', 0)}件、"
                       f"設計相談 {c['consultations']}件。")
+    if "evidenceProgress" in c:
+        ep = c["evidenceProgress"]
+        result.append(f"根拠の回答 {ep['recorded']}/{ep['expected']}件　未確認 {ep['outcomes'].get('未確認',0)}件。")
     if "viewProgress" in c:
         progress = c["viewProgress"]
         result.append(f"{progress['axisCount']}観点の記録 {progress['recorded']}/{progress['expected']}件　"

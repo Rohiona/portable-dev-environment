@@ -19,7 +19,7 @@ def _artifacts(root):
     return {name: load(root / name) for name in ARTIFACTS if (root / name).is_file()}
 
 
-def _invoke(root, data=None, *, verification=None):
+def _invoke(root, data=None, *, verification=None, project_root=None):
     deps = ROOT.parent / ".deps"
     env = node_env()
     runtime = Path(os.environ.get("PR_REVIEW_GRAPH_PYTHON", sys.executable))
@@ -37,6 +37,9 @@ def _invoke(root, data=None, *, verification=None):
             atomic(stage / "request.json", verification)
         elif data is not None:
             spec = whole.scan(root, stage, data["artifacts"], data["changes"])
+            if spec and project_root is not None:
+                from . import library_evidence
+                data["libraries"] = library_evidence.prepare(project_root, stage, spec)
             atomic(stage / "request.json", encode(dict(data, whole=spec)))
         try:
             run_child([runtime, "-I", "-B", "-S", ROOT / "graph_worker.py", mode,
@@ -49,7 +52,11 @@ def _invoke(root, data=None, *, verification=None):
     if verification is not None:
         return result
     require(encode(result["artifacts"]) == encode(_artifacts(root)), "グラフと入力の解析資料が一致しません。")
-    return _plan(result["plan"], result["summary"])
+    full = _plan(result["plan"], result["summary"])
+    if "evidenceVersion" in full:
+        from . import evidence_steps
+        evidence_steps.build(root, result["artifacts"]["tree-id.json"], full)
+    return full
 
 
 def _plan(plan, summary):
@@ -94,10 +101,11 @@ def compact(plan):
     return result
 
 
-def build(root, plan, facts, changes=None, delivery=None):
+def build(root, plan, facts, changes=None, delivery=None, *, project_root=None):
     if reason := plan["impact"].get("warning"):
         raise Problem(f"影響範囲の解析が未完了です。グラフは作成できません。{reason}")
-    return compact(_invoke(root, dict(plan=plan, facts=facts, changes=changes or [], delivery=delivery, artifacts=_artifacts(root))))
+    return compact(_invoke(root, dict(plan=plan, facts=facts, changes=changes or [], delivery=delivery,
+                                      artifacts=_artifacts(root)), project_root=project_root))
 
 
 def file_digest(path):
@@ -175,4 +183,7 @@ def describe(summary):
         messages.append("制約とテストの根拠は context ID contracts。")
     if "whole" in summary:
         messages.extend(whole.overview(summary["whole"]))
+    if "libraries" in summary:
+        from . import library_evidence
+        messages.append(library_evidence.overview(summary["libraries"]))
     return messages

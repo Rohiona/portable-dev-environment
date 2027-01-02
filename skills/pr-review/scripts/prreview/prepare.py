@@ -195,7 +195,7 @@ def machine(root, files, project=""):
     )
 
 
-def packets(root, meta, *, tracked=None, project_root=None, impact=False, graph=False, delivery='ordered'):
+def packets(root, meta, *, tracked=None, project_root=None, impact=False, graph=False, delivery='ordered', evidence_steps=False):
     patch = (root / "diff.patch").read_text(encoding="utf8")
     files = numbered(patch, meta["changed"])
     atomic(root / "diff.txt", "\n".join(t[3] for t in files) + "\n")
@@ -255,7 +255,10 @@ def packets(root, meta, *, tracked=None, project_root=None, impact=False, graph=
         changes = ranges(files)
         if not result["impact"].get("warning"):
             dry_shapes.analyze(root, changes, result)
-        result = build(root, result, facts, changes, delivery=delivery)
+        if evidence_steps:
+            from .evidence_steps import VERSION
+            result["evidenceVersion"] = VERSION
+        result = build(root, result, facts, changes, delivery=delivery, project_root=project_root)
     atomic(root / "plan.json", result)
     return result
 
@@ -306,6 +309,9 @@ def all_runs():
 
 def start(args):
     RUNS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    steps = getattr(args, "evidence_steps", False)
+    require(not steps or (getattr(args,"graph",False) and not getattr(args,"focus",False)),
+            "--evidence-steps は --graph の順送り専用です。--focus は併用できません。")
     with resolve_source(args) as (repo, info):
         graph = getattr(args, "graph", False)
         impact = graph or getattr(args, "impact", False)
@@ -314,7 +320,10 @@ def start(args):
         options = dict(info, impact=2) if impact else info
         if graph:
             from .graph import SCHEMA
-            options.update(graph=SCHEMA, delivery=delivery)
+            options.update(graph=SCHEMA, delivery=delivery, libraryBodies=1)
+            if steps:
+                from .evidence_steps import VERSION
+                options.update(evidenceVersion=VERSION)
         identity = digest(json.dumps(options,
                                      ensure_ascii=False, sort_keys=True).encode())
 
@@ -338,7 +347,8 @@ def start(args):
             tracked = {}
             meta = snapshot(repo, info, inp, tracked=tracked)
             project_root = project_folder(args.repo) if args.fetch else repo
-            plan = packets(inp, meta, tracked=tracked, project_root=project_root, impact=impact, graph=graph, delivery=delivery)
+            plan = packets(inp, meta, tracked=tracked, project_root=project_root,
+                           impact=impact, graph=graph, delivery=delivery, evidence_steps=steps)
             materialize(path, {**meta, "identity": identity}, plan)
             with lock(RUNS / ".sessions"):
                 if not args.new and (old := previous()):
@@ -466,6 +476,9 @@ def context_text(run, topic, plan=None):
                                         for c in cards) or "抽出対象なし"
                 return extraction.text(plan["extraction"], topic) + nine.prompt(plan,topic)
             return extraction.text(plan["extraction"], topic)
+        if topic == "libs" or re.fullmatch("Lib[1-9][0-9]*", topic):
+            from . import library_evidence
+            return library_evidence.details(graph.expand(run), topic)
         if topic == "whole" or re.fullmatch("Q[1-9][0-9]*", topic):
             from . import whole
             full = graph.expand(run)

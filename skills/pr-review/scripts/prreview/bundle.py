@@ -85,6 +85,9 @@ def format_text(plan=None):
         name = "ordered-submit.md"
     from . import nine
     base = (ROOT.parent / "references" / name).read_text(encoding="utf8").strip()
+    if plan and "evidenceVersion" in plan:
+        from . import evidence_steps
+        base = evidence_steps.GUIDE + "\n\n" + base
     return base + ("\n\n" + nine.guide(plan) if plan and nine.enabled(plan) else "")
 
 

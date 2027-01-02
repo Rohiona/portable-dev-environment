@@ -110,6 +110,14 @@ def render(run, b, key):
              "対象　" + ("、".join(result["targets"]) or "なし")]
     if "entry" in result:
         lines.append(entry_slice.hint(result["entry"]))
+    if "plan.json" in info.get("artifacts", {}):
+        plan = evidence.artifact(run, info, "plan.json")
+        refs = [row["title"] for c in plan.get("extraction", {}).get("cards", [])
+                if c["file"] in result["targets"] for row in c.get("libraries", [])]
+        if refs:
+            lines.append("外部実装の確認先　context " + run.name + " Lib番号。"
+                         "検証結果を決める依存は実物を使い、判別できない影響は未確認に残します。")
+            lines.extend(refs)
     from . import jest_policy
     if jest_policy.applicable(run, info, item["body"]["refs"]):
         lines.append("動作は Jest 優先。既存ケースか追加ケースを指定し、固定依存が使えないと確認できた場合だけ QuickJS に切り替えます。")

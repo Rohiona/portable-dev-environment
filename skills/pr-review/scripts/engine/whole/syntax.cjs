@@ -124,4 +124,4 @@ function index({ root, tree, changes }, side, { node, edge }) {
   return { ctx, files, calls, jsx, events, owners, stats }
 }
 
-module.exports = { index, fn }
+module.exports = { index, fn, lineNumbers }

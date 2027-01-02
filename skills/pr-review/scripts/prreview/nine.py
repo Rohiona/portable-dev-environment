@@ -204,7 +204,7 @@ def _collect(plan, work, empty, checks=None):
                 and not (views.keys() & recorded.keys()), "受理した観点別の判定に欠落または重複があります。")
         if "step" in row:
             key = row["step"]["id"]
-            require(set(views) == (set() if key=="概要" else {key}), "受付順と views の対象が一致しません。")
+            require(set(views) == (set() if key=="概要" or key.startswith("K") else {key}), "受付順と views の対象が一致しません。")
         for item, cells in views.items():
             require(item in plan["extraction"]["viewRefs"], "views の対象が不明です。")
             refs = _validate(plan,item,cells,parents[item],empty)

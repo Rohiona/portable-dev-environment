@@ -224,6 +224,10 @@ def build(run):
             data.update(nine.report(plan, work, keys, intake.EMPTY_REASON))
             expected_ids["views"] = nine.ids(plan)
             view_counts(data)
+        if "evidenceVersion" in plan:
+            from . import evidence_steps
+            data.update(evidence_steps.report(plan, work))
+            expected_ids["evidenceSteps"] = [item["id"] for k in plan["evidenceSteps"] for item in k["items"]]
     if "impact" in plan:
         if index := plan["impact"].get("jsx"):
             expected_ids["comparisons"] = [r["id"] for r in index["comparisons"]]
@@ -363,6 +367,17 @@ def render(data):
                  if "viewProgress" in data else "判定はカード単位です。")
         out.append(f"{scope}元の資料は context {data['run']} ledger、"
                    f"各カードの根拠は context {data['run']} E番号 で確認できます。")
+    if "evidenceProgress" in data:
+        ep = data["evidenceProgress"]
+        rows = data["evidenceSteps"]
+        require(len(rows)==ep["recorded"]==ep["expected"], "根拠の受理件数が一致しません。")
+        out.append(f"根拠の回答 {ep['recorded']}/{ep['expected']}件　未確認 {ep['outcomes'].get('未確認',0)}件。"
+                   f"全回答と引用は pr-review list {data['run']} --json に記録しています。")
+        emitted["evidenceSteps"] = []
+        for result in ("論点","未確認"):
+            section("evidenceSteps", "根拠・"+result, [r for r in rows if r["result"]==result],
+                    lambda r:f"{r['id']} {r['owner']}/{r['axis']}　{r['title']}　{r['note']}")
+        reconcile("根拠の明細", (r["id"] for r in rows if r["result"] in ("論点","未確認")), emitted.pop("evidenceSteps"))
     if "viewProgress" in data:
         progress = data["viewProgress"]
         counts = view_counts(data)

@@ -385,6 +385,9 @@ def current(run):
                      consultations=len(advice))
         if sequence.ordered(plan):
             extra["stepPending"] = sequence.pending(plan, work, run=run)
+            if "evidenceVersion" in plan:
+                from . import evidence_steps
+                extra["evidenceProgress"] = evidence_steps.report(plan, work)["evidenceProgress"]
     else:
         impact = plan.get("impact", {})
         remaining_pairs = [p["id"] for p in impact.get("jsx", {}).get("comparisons", [])
@@ -520,6 +523,10 @@ def submit(run, payload, *, part=None):
             return "同じ内容で受理済みです。", []
         payload_id = step["payload"]
         receipt["step"] = step
+        if step["id"].startswith("K"):
+            log(run / "work.jsonl", dict(payload=payload_id,checked=[],omitted=[],
+                                        evidence=payload["evidence"],step=step))
+            return f"{step['id']} の根拠を受理しました。", []
         # Preserve the caller's original turn and key types for retry matching.
         payload = deepcopy(payload)
         payload.pop("turn")
