@@ -5,10 +5,10 @@ from pathlib import Path
 import re
 import tempfile
 
-from . import jsx_index
+from . import jsx_index, nine
 from .core import ENGINE, ROOT, Problem, atomic, lines, load, node_env, require, run_child
 
-AXES = dict(zip("ABCDEFGH", ("現在の不具合", "潜在的な不具合", "セキュリティ方針", "性能",
+AXES = dict(zip("ABCDEFGH", (nine.LABELS["A"], "潜在的な不具合", "セキュリティ方針", "性能",
                             "SOLID", "DRY", "関心の分離", "インターフェース境界")))
 RESULTS = ("論点", "未確認", "対象外")
 SOURCE = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
@@ -282,17 +282,19 @@ def report(plan, work, keys, empty):
         result = dict(reviews=rows, extraction=dict(coverage=extraction["coverage"],
                       counts=dict(Counter(r["result"] for r in rows))))
     else:
-        result = _impact_report(plan["impact"], data, reviewed, outcome)
+        result = _impact_report(plan, data, reviewed, outcome)
     result["consultations"] = [dict(id=k, text=v, sources=sources[k]) for k, v in advice.items()]
     return result
 
 
-def _impact_report(impact, data, reviewed, outcome):
+def _impact_report(plan, data, reviewed, outcome):
+    impact = plan["impact"]
+    labels = AXES if plan.get("viewWording") == 1 else dict(AXES, A=nine.STORED_LABELS["A"])
     rows = []
     for g in impact["groups"]:
         name = g["id"]
         require(name in data, f"{name} の8観点の記録がありません。")
-        for k, label in AXES.items():
+        for k, label in labels.items():
             cell = data[name][k]
             rows.append(dict(outcome(name+k, cell, _locations(g, cell["refs"], name+k)), axis=label))
     result = dict(assessments=rows, impact=dict(summary=overview(impact),

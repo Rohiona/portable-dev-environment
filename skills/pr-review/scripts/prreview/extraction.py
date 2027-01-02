@@ -35,7 +35,7 @@ def attach(g, changes, delivery=None):
     change_ranges.validate([v for _, _, v in ordered], changes)
     require(delivery in (None,"ordered","split"), "資料の提示形式が不明です。")
     common = g.add("extract_scope", "unassigned", id="common", delivery=delivery)
-    views = [g.add("review_axis", k, code=k, label=v) for k,v in nine.LABELS.items()]
+    views = [g.add("review_axis", k, code=k, label=v) for k,v in nine.STORED_LABELS.items()]
     for view in views:
         g.edge(common, "REQUIRES_VIEW", view)
     owners, spans, ranges = {}, {}, defaultdict(list)

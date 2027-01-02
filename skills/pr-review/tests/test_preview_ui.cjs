@@ -218,7 +218,174 @@ async function checkMockLock() {
   w.close()
 }
 
+function checkUpdatedPreview() {
+  const data = {...fixture, storageId: "d".repeat(64),
+    reviews: fixture.reviews.map((c, i) => ({...c, revision: String(i).repeat(64)}))}
+  const storageKey = "pr-review|preview-v2|" + data.storageId
+  const first = open(data)
+  first.set('[data-label="0"]', "PROPOSAL")
+  first.act("jump:0")
+  first.act("edit:0")
+  first.set("textarea", "保存した案")
+  first.act("accept:0")
+  first.act("choose:1:include")
+  first.act("choose:2:hold")
+  first.act("choose:3:skip")
+  first.act("review")
+  first.act("finalize")
+  const saved = {...first.w.localStorage}
+  assert.ok(JSON.parse(saved[storageKey]).finalized)
+  first.w.close()
+
+  // Move keys to other positions. A replacement with the same display position
+  // and an unchanged text with revised evidence must both start undecided.
+  const reorder = (cards) => cards.map((c, i) => ({...c, id: "c" + (i+1), num: i+1}))
+  const [a,b,c,e] = data.reviews
+  const updated = {...data, fingerprint: "e".repeat(64),
+    reviews:reorder([{...b, revision:"a".repeat(64)}, c, a, {...e, key:"chat-3"}])}
+  const next = open(updated, {saved})
+  assert.equal(next.$('[data-label="2"]').value, "PROPOSAL")
+  assert.match(next.$("#statusbar").textContent, /2 件は未判断/)
+  next.act("tab:comments")
+  assert.deepEqual(next.$$(".thread .badge").map(n=>n.textContent), ["未判断","保留","採用","未判断"])
+  assert.match(next.$("#comment-2 .c-body").textContent, /保存した案/)
+  assert.doesNotMatch(next.$("#comment-0 .c-body").textContent, /保存した案/)
+  const migrated = {...next.w.localStorage}
+  assert.equal(Object.keys(migrated).length, 1)
+  assert.equal(JSON.parse(migrated[storageKey]).finalized, null)
+  next.w.close()
+
+  const rollback = open(data, {saved:migrated})
+  rollback.act("tab:comments")
+  assert.deepEqual(rollback.$$(".thread .badge").map(n=>n.textContent), ["採用","未判断","保留","未判断"])
+  rollback.w.close()
+  const removed = open({...data, reviews:[a,b,c]}, {saved})
+  assert.equal(JSON.parse(removed.w.localStorage.getItem(storageKey)).finalized, null)
+  removed.w.close()
+  const other = open({...data, storageId:"f".repeat(64)}, {saved})
+  assert(other.$('[data-action="review"]').disabled)
+  other.w.close()
+
+  const oldKey = "pr-review|preview-v1|" + fixture.fingerprint
+  const oldSaved = {[oldKey]: JSON.stringify({
+    items:Object.fromEntries(data.reviews.map(row => [row.id,
+      {body:"変更済み", category:"MUST", choice:"include"}])), finalized:123})}
+  const old = open(data,{saved:oldSaved})
+  assert.equal(JSON.parse(old.w.localStorage.getItem(storageKey)).finalized,123)
+  old.w.close()
+  const migratedOld = open({...data, fingerprint:"0".repeat(64), legacyFingerprint:data.fingerprint},
+    {saved:oldSaved})
+  assert.equal(JSON.parse(migratedOld.w.localStorage.getItem(storageKey)).items[a.key].body,"変更済み")
+  migratedOld.w.close()
+  const different = open({...updated, fingerprint:"1".repeat(64)}, {saved:oldSaved})
+  assert(different.$('[data-action="review"]').disabled)
+  different.w.close()
+
+  const locked = open({...data, reviews:[{...a,mockBlocked:true,category:"CHECK"},b,c,e]}, {saved})
+  locked.act("tab:comments")
+  assert.equal(locked.$("#comment-0 .badge").textContent, "未判断")
+  assert.equal(locked.$('[data-label="0"]'), null)
+  locked.w.close()
+  const conflict = open(data, {saved})
+  conflict.w.localStorage.setItem(storageKey, migrated[storageKey])
+  conflict.set('[data-label="0"]', "NITS")
+  assert.equal(conflict.w.localStorage.getItem(storageKey),migrated[storageKey])
+  assert.match(conflict.$("#notice").textContent, /別のタブ/)
+  conflict.w.close()
+  const unavailable = open(data,{mobile:true})
+  unavailable.act("jump:0")
+  unavailable.act("choose:0:include")
+  assert.equal(unavailable.$("#comment-0 .badge").textContent,"採用")
+  assert.match(unavailable.$("#statusbar").textContent,/保存領域が使えません/)
+  unavailable.w.close()
+}
+
+async function checkDiscussion() {
+  const thread = "1".repeat(8) + "-" + ("2".repeat(4) + "-").repeat(3) + "3".repeat(12)
+  const data = {...fixture,thread,storeHint:"evidence/fixture-1/runs"}
+  const {w, $, $$, act, copied, set} = open(data)
+  assert.equal($$(".matrix-row .ref-copy").length, 4)
+  assert($$(".matrix-row .ref-copy").every(b=>b.textContent.includes("IDをコピー")))
+  assert.equal($$(".matrix-row .discuss").length, 3)
+  assert.equal($("#discussion").open,false)
+  act("copy-id:0")
+  assert.equal(copied(),"test/chat-2")
+  assert.equal($("#discussion").open,false)
+  act("discuss:1")
+  assert.equal($("#discussion .ref-copy"),null)
+  assert($("#discussion").open)
+  assert.equal($("#discussion .discussion-id code").textContent, "test/相談7")
+  const fresh = new URL($("#discussion .new-chat").href)
+  assert.equal(fresh.protocol,"codex:")
+  assert.equal(fresh.hostname,"threads")
+  assert.equal(fresh.pathname,"/new")
+  assert.deepEqual([...fresh.searchParams.keys()],["prompt"])
+  const prompt = fresh.searchParams.get("prompt")
+  assert.match(prompt,/pr-review inspect test\/相談7/)
+  assert.match(prompt,/PR_REVIEW_RUNS=~\/.local\/share\/pr-review\/evidence\/fixture-1\/runs/)
+  for (const unsafeText of [unsafe,file,thread,data.title,"コメント案1","見出し1"]) assert(!prompt.includes(unsafeText))
+  act("copy-starter:1")
+  assert.equal(copied(),prompt)
+  assert.equal($("#discussion .return-chat").href,"codex://threads/"+thread)
+  const link = $("#discussion .return-chat")
+  link.addEventListener("click", e=>e.preventDefault())
+  link.dispatchEvent(new w.MouseEvent("click",{bubbles:true,cancelable:true}))
+  assert.equal(copied(),prompt)
+  act("dismiss-chat")
+  act("jump:1")
+  act("edit:1")
+  set("textarea",unsafe)
+  act("copy-id:1")
+  assert.equal(copied(),"test/相談7")
+  assert.equal($("#discussion").open,false)
+  assert.equal($("textarea").value,unsafe)
+  act("discuss:1")
+  assert.equal(new URL($("#discussion .new-chat").href).searchParams.get("prompt"),prompt)
+  act("dismiss-chat")
+  assert.equal($("textarea").value,unsafe)
+  act("cancel:1")
+  act("tab:files")
+  act("copy-id:1")
+  assert.equal(copied(),"test/相談7")
+  assert.equal($("#discussion").open,false)
+  assert.equal($("#comment-1 .badge").textContent,"未判断")
+  await new Promise(resolve=>setImmediate(resolve))
+  w.close()
+  const m = open({...fixture,thread:"bad?prompt=aaa",storeHint:"../../outside"},{mobile:true,hash:"#"+encodeURIComponent("相談7")})
+  assert(m.$("#comment-1.current"))
+  m.act("discuss:1")
+  assert(!m.$("#discussion .return-chat"))
+  assert(!m.$(".starter").textContent.includes("PR_REVIEW_RUNS"))
+  m.act("dismiss-chat")
+  m.w.navigator.clipboard.writeText = async()=>{throw Error("blocked")}
+  m.act("copy-id:1")
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(m.$("#discussion").open,false)
+  const box = m.$("#comment-1 .manual-id")
+  assert(box.readOnly)
+  assert.equal(box.value,"test/相談7")
+  assert.equal(box.selectionStart,0)
+  assert.equal(box.selectionEnd,box.value.length)
+  m.act("copy-id:1")
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(m.$$(".manual-id").length,1)
+  let legacy
+  m.w.document.execCommand = cmd => {
+    assert.equal(cmd,"copy")
+    legacy = m.$("textarea").value
+    return true
+  }
+  m.act("copy-id:1")
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(legacy,"test/相談7")
+  assert.equal(m.$("#discussion").open,false)
+  assert.equal(m.$(".manual-id"),null)
+  m.w.close()
+}
+
 async function main() {
+  await checkDiscussion()
+  checkUpdatedPreview()
   await checkMockLock()
   await review(fixture, false)
   await review({...fixture, kind: "commit", number: null, viewCount: 9, hasDrafts: false}, true)

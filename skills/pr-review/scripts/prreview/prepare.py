@@ -244,6 +244,8 @@ def packets(root, meta, *, tracked=None, project_root=None, impact=False, graph=
         result["related"] = []
         result["warnings"].append("関連箇所を準備できません。差分と batch で確認してください。")
     if impact or graph:
+        # Existing runs retain their issued prompts and can resume in place.
+        result["viewWording"] = 1
         facts = {} if graph else None
         result["impact"] = axes.analyze(root, files, large=large_diff(root, files), facts=facts)
         if warning := result["impact"].get("warning"):

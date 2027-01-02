@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from prreview import bundle, graph, nine, intake
+from prreview import bundle, graph, nine, intake, results
 from prreview.core import Problem
 from nine_fixture import views
 
@@ -18,7 +18,7 @@ class GraphViews(unittest.TestCase):
                          questions=[1])
         ex = dict(cards=[self.card], coverage={})
         questions=[dict(fact="（a.ts:7）入力値を丸める")]
-        self.plan = dict(graph=dict(schema=graph.SCHEMA),extraction=ex,questions=questions)
+        self.plan = dict(graph=dict(schema=graph.SCHEMA),extraction=ex,questions=questions,viewWording=1)
         nine.prepare(self.plan)
         nine.validate_plan(self.plan)
         self.empty=intake.EMPTY_REASON
@@ -41,6 +41,22 @@ class GraphViews(unittest.TestCase):
         self.plan["extraction"]["coverage"]["viewCount"] = 18
         with self.assertRaises(Problem):
             nine.validate_plan(self.plan)
+
+    def test_new_axis_wording_and_archived_prompt_are_independent(self):
+        current = "改修後に不具合が発生している可能性"
+        self.assertIn("A " + current, nine.prompt(self.plan,"E1"))
+        self.assertIn("改修前にも起きたかは別に判定", nine.guide(self.plan))
+        row = dict(self.accept(self.sub), reviews=self.sub["reviews"])
+        self.assertEqual(nine.report(self.plan,[row],{},self.empty)["views"][0]["label"], current)
+        del self.plan["viewWording"]
+        for schema in (7,8):
+            self.plan["graph"]["schema"] = schema
+            self.assertIn("A 現在の不具合", nine.prompt(self.plan,"E1"))
+            self.assertIn("A 現在の不具合", bundle.format_text(self.plan))
+            self.assertNotIn(current, bundle.format_text(self.plan))
+            saved = nine.report(self.plan,[row],{},self.empty)["views"][0]
+            self.assertIn(current, results.view_text(saved))
+            self.assertEqual(saved["label"], "現在の不具合")
 
     def test_schema_6_keeps_the_original_prompts_decisions_and_counts(self):
         self.plan["graph"]["schema"] = 6
@@ -110,7 +126,7 @@ class GraphViews(unittest.TestCase):
 
     def test_label_prefixed_placeholders_and_duplicate_reasons(self):
         cells=self.sub["views"]["E1"]
-        for note in ("A：問題なし","現在の不具合 なし","Ａ： 対象外","---"):
+        for note in ("A：問題なし","現在の不具合 なし","改修後に不具合が発生している可能性 なし","Ａ： 対象外","---"):
             cells["A"]["note"]=note
             with self.subTest(note=note), self.assertRaises(Problem):
                 self.accept(self.sub)

@@ -129,7 +129,9 @@ class Preview(unittest.TestCase):
         atomic(path, raw)
         default = Path(self.call())
         dest = Path(self.call("--drafts", path))
-        self.assertNotEqual(default, dest)
+        self.assertEqual(default, dest)
+        self.assertEqual(dest.name, "index.html")
+        self.assertEqual(list(dest.parent.glob("*.html")), [dest])
         self.assertEqual(dest.stat().st_mode & 0o077, 0)
         html = dest.read_text()
         self.assertNotIn("<script>bad()", html)
@@ -151,6 +153,80 @@ class Preview(unittest.TestCase):
             self.call("--drafts", path, ok=False)
         self.assertEqual(results.build(self.run_dir), before)
         self.assertEqual(dest.read_text(), html)
+
+    def test_one_file_and_reuse_drafts_without_rewriting_an_unchanged_page(self):
+        request = json.loads(self.call("--packet"))
+        drafts = dict(fingerprint=request["fingerprint"], drafts=[
+            dict(id=x["id"], title="同じ候補", impact="説明", mechanism="原因", request="依頼")
+            for x in request["items"]])
+        path = self.base / "drafts.json"
+        atomic(path,drafts)
+        target = Path(self.call("--drafts",path))
+        first = target.read_bytes()
+        os.utime(target,(1000,1000))
+        self.assertEqual(Path(self.call()),target)
+        self.assertEqual(target.stat().st_mtime,1000)
+        self.assertEqual(target.read_bytes(),first)
+        drafts["drafts"][0]["impact"] = "影響の再確認"
+        atomic(path,drafts)
+        self.assertEqual(Path(self.call("--drafts",path)),target)
+        def parse(page):
+            return json.loads(re.search(r'<script type="application/json" id="input">(.*?)</script>', page, re.S)[1])
+        a,b = parse(first.decode()),parse(target.read_text())
+        self.assertEqual(a["storageId"],b["storageId"])
+        self.assertNotEqual(a["reviews"][0]["revision"],b["reviews"][0]["revision"])
+        self.assertEqual(a["reviews"][1]["revision"],b["reviews"][1]["revision"])
+        self.assertIn("影響の再確認",b["reviews"][0]["body"])
+        self.assertEqual(list(target.parent.glob("*.html")),[target])
+        target.unlink()
+        target.symlink_to(path)
+        self.call("--drafts",path,ok=False)
+        self.assertEqual(load(path),drafts)
+
+    def test_different_reviews_never_share_a_file_even_on_the_same_pr(self):
+        from unittest.mock import patch
+        with patch.object(demo, "RUNS", self.base):
+            other = demo.create()
+        keys = []
+        for run, number in [(self.run_dir, 12), (other, 12)]:
+            meta = load(run / "source.json")
+            atomic(run / "source.json", dict(meta, number=number))
+            out = subprocess.check_output([ROOT/"pr-review","preview",run.name], text=True,
+                                          env=dict(os.environ,PR_REVIEW_RUNS=str(self.base)))
+            page = Path(out.strip())
+            self.assertEqual(page, run.resolve() / "preview/index.html")
+            keys.append((page, page.read_bytes()))
+        self.assertNotEqual(keys[0][0],keys[1][0])
+        self.assertEqual(keys[0][0].read_bytes(),keys[0][1])
+        self.assertNotEqual(keys[0][1],keys[1][1])
+
+    def test_thread_is_explicit_and_never_part_of_the_draft_packet(self):
+        from unittest.mock import patch
+        import uuid
+        thread = str(uuid.uuid4())
+        with patch.dict(os.environ,CODEX_THREAD_ID=thread):
+            default = Path(self.call())
+            plain = default.read_text()
+            self.assertNotIn(thread,plain)
+            self.assertNotIn(thread,self.call("--packet"))
+            self.assertEqual(Path(self.call("--link-chat")),default)
+            self.assertIn(thread,default.read_text())
+            self.assertEqual(Path(self.call()),default)
+            self.assertEqual(default.read_text(),plain)
+        with patch.dict(os.environ,CODEX_THREAD_ID="invalid?prompt=unsafe"):
+            self.call("--link-chat",ok=False)
+            self.assertEqual(default.read_text(),plain)
+
+    def test_v134_packet_is_readable_and_not_transferable_to_another_review(self):
+        info = results.build(self.run_dir)
+        rows = list(preview._topic_rows(info,{}))
+        for r in rows:
+            r.update(axisName="改修後に不具合が発生している可能性",axes=["改修後に不具合が発生している可能性"])
+        prior = preview.packet(info,preview._previous_labels(rows))
+        self.assertTrue(all(x["axis"]=="現在の不具合" for x in prior["items"]))
+        self.assertNotEqual(prior["fingerprint"],preview.packet(info,rows)["fingerprint"])
+        self.assertNotEqual(prior["fingerprint"],preview.packet(dict(info,run="a-second-review"),
+                                                               preview._previous_labels(rows))["fingerprint"])
 
     def test_rejected_duplicate_key(self):
         file = self.base / "input.json"

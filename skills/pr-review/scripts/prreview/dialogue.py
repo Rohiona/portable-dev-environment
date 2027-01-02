@@ -399,7 +399,31 @@ def compare(run, target):
     return "\n\n".join(texts)
 
 
+def _consultation(run, key):
+    """Resolve the saved topic, including the precise views that raised it."""
+    from .nine import display_label
+    data = results.build(run)
+    topic = next((row for row in data.get("consultations", []) if row["id"] == key), None)
+    require(topic, "設計相談のIDがありません。")
+    parts = [f"【{run.name}/{key}】設計相談", topic["text"]]
+    # New reviews have individual view references. Earlier ones link directly
+    # to a card, impact axis or comparison, without a separate view ledger.
+    groups = ("views",) if "views" in data else ("reviews", "assessments", "comparisons")
+    for group in groups:
+        for row in data.get(group, []):
+            if key not in row["targets"]:
+                continue
+            label = display_label(row.get("label", row.get("axis", "")))
+            reason = row["note"] if group == "views" else row["reason"]
+            parts.append(f"{row['id']} {label}　{row['result']}　{reason}")
+            if row["refs"]:
+                parts.append("根拠　" + "、".join(row["refs"]))
+    return "\n".join(parts)
+
+
 def inspect(run, i):
+    if i.startswith("相談"):
+        return _consultation(run, i)
     if i.startswith(("T", "問い")) and (run / "done.json").exists():
         data = results.build(run)
         rows = data["omitted" if i.startswith("T") else "questions"]

@@ -113,6 +113,7 @@ export function run(row: {kind: string}) {
             cli.send("submit", key, stdin=bad, result=2)
         current = cli.send("submit", key, stdin=opening)
         first = self.ticket(current)
+        self.assertIn("A 改修後に不具合が発生している可能性", current)
         self.assertEqual(first[0], "E1")
         self.assertNotEqual(first[1], token)
         stored = {p: p.read_bytes() for p in (run / "work.jsonl", run / "review/chat/out.jsonl")}
@@ -172,6 +173,7 @@ export function run(row: {kind: string}) {
         cli.send("finish", key)
         listing = json.loads(cli.send("list", key, "--json"))
         self.assertEqual(listing["change"], about["change"])
+        self.assertEqual(listing["views"][0]["label"], "改修後に不具合が発生している可能性")
         self.assertCountEqual([row["id"] for row in listing["reviews"]], list(cards))
         self.assertCountEqual([row["id"] for row in listing["questions"]], list(questions))
         expected = [f"{item}/{axis}" for item in [*cards, *questions] for axis in "ABCDEFGHIJ"]

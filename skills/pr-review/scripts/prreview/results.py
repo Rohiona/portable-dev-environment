@@ -256,7 +256,7 @@ def view_counts(data):
 
 
 def view_text(row):
-    text = f"{row['id']} {row['label']}　{row['note']}"
+    text = f"{row['id']} {nine.display_label(row['label'])}　{row['note']}"
     if row["targets"]:
         text += "　対応 " + "、".join(row["targets"])
     refs = row["refs"]
@@ -416,7 +416,7 @@ def render(data):
         for result in axes.RESULTS:
             section("assessments", "観点別の判断・" + result,
                     [r for r in data["assessments"] if r["result"] == result],
-                    lambda r: f"{r['id']} {r['axis']}　" + "、".join(r["targets"]) +
+                    lambda r: f"{r['id']} {nine.display_label(r['axis'])}　" + "、".join(r["targets"]) +
                     f"　{r['reason']}　" + "、".join(r["refs"]))
     verify_ids(data, emitted)
     out.append(f"\n全件照合　掲載漏れ 0件　処理結果なし {n['pending']}件")

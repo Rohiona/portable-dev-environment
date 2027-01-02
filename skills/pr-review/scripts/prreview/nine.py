@@ -10,8 +10,11 @@ V6_LABELS = {
     "A": "現在の不具合", "B": "潜在的な不具合", "C": "セキュリティ", "D": "性能",
     "E": "SOLID", "F": "DRY", "G": "関心の分離", "H": "インターフェース境界", "I": "テストの保証範囲",
 }
-LABELS = {**V6_LABELS, "J": "アクセシビリティ"}
-BY_SCHEMA = {6: V6_LABELS, 7: LABELS, 8: LABELS}
+# Graph labels and issued review text are independently versioned. Renaming
+# a label must not change a saved graph or invalidate a pending prompt.
+STORED_LABELS = {**V6_LABELS, "J": "アクセシビリティ"}
+BY_SCHEMA = {6: V6_LABELS, 7: STORED_LABELS, 8: STORED_LABELS}
+LABELS = {**STORED_LABELS, "A": "改修後に不具合が発生している可能性"}
 OUTCOMES = ("論点", "未確認", "懸念なし", "対象外")
 LOCATION = re.compile(r"((?:repo|before)/[^:\r\n]+|desc\.md):([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?")
 
@@ -22,7 +25,15 @@ def enabled(plan):
 
 def labels(plan):
     """Use the sealed graph version, never the submitted cells or their count."""
-    return BY_SCHEMA[plan["graph"]["schema"]]
+    schema = plan["graph"]["schema"]
+    if schema >= 8 and plan.get("viewWording") == 1:
+        return LABELS
+    return BY_SCHEMA[schema]
+
+
+def display_label(label):
+    """Update the human-facing wording without rewriting archived JSON."""
+    return LABELS["A"] if label == STORED_LABELS["A"] else label
 
 
 def axis_range(plan):
@@ -83,7 +94,7 @@ def _normalized(note):
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC",note)).casefold()
 
 
-def _reason(item, axis, note, empty, prior):
+def _reason(item, axis, note, empty, prior, *, wording=LABELS):
     require(isinstance(note,str) and 0 < len(note) <= 300 and
             all(ch.isprintable() or ch == "　" for ch in note),
             f"{item}/{axis} の理由を300字以内の1行で指定してください。")
@@ -92,7 +103,9 @@ def _reason(item, axis, note, empty, prior):
     original = _normalized(note)
     prefix = rf"^\s*{axis}(?:[\W_]+|$)"
     trimmed = re.sub(prefix, "", unicodedata.normalize("NFKC", note), flags=re.I)
-    value = _normalized(trimmed).removeprefix(_normalized(LABELS[axis]))
+    value = _normalized(trimmed).removeprefix(_normalized(STORED_LABELS[axis]))
+    if wording[axis] != STORED_LABELS[axis]:
+        value = value.removeprefix(_normalized(wording[axis]))
     generic = {_normalized(x) for x in empty | set(OUTCOMES) |
                {"なし","該当なし","該当しない","関連なし","関係なし","影響なし","問題ありません",
                 "問題はありません","確認済み","要確認","対象外です","大丈夫","OK","N/A","不要"}}
@@ -140,7 +153,7 @@ def _validate(plan, item, cells, summary, empty, check_line=None):
         name = item + "/" + letter
         require(isinstance(cell,dict) and set(cell) <= {"result","note","refs","topics"} and
                 cell.get("result") in OUTCOMES, f"{name} の判定形式が不正です。")
-        _reason(item, letter, cell.get("note"), empty, reasons)
+        _reason(item, letter, cell.get("note"), empty, reasons, wording=axes)
         evidence[letter] = _evidence(name, cell.get("refs"), anchors, card, check_line)
         topics = cell.get("topics",[])
         require(isinstance(topics,list) and all(isinstance(t,str) and t for t in topics)
@@ -253,7 +266,10 @@ def validate_plan(plan):
 def guide(plan):
     from .core import ROOT
     # Ordered runs verify a digest of the entire issued page, including this example.
-    name = "nine-views-v6.md" if plan["graph"]["schema"] == 6 else "nine-views.md"
+    if plan["graph"]["schema"] == 6:
+        name = "nine-views-v6.md"
+    else:
+        name = "nine-views.md" if labels(plan) == LABELS else "nine-views-v7.md"
     return (ROOT.parent / "references" / name).read_text(encoding="utf8").strip()
 
 

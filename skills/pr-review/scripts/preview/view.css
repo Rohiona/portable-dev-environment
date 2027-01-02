@@ -422,3 +422,31 @@ button,input,select,summary,textarea { scroll-margin-top: 80px }
   .matrix .row-title { display: flex!important }
   button,.editor,#confirm,#statusbar,.filters { display: none!important }
 }
+
+/* Reference, discussion and comment-copy actions have different scopes. */
+.discussion-actions,.thread-tools,.discussion-id { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0 }
+.discussion-actions button { gap:5px; padding:2px 6px; font-size:12px; line-height:19px; font-weight:500 }
+.discussion-actions .ref-copy { background:var(--sub); border-color:var(--br); color:var(--ink); max-width:100% }
+.ref-copy code { background:none; padding:0 5px 0 0; border-right:1px solid var(--br); font-size:12px; white-space:normal }
+.discussion-actions .manual-id { flex:1 0 100%; min-width:0; width:100%; border:1px solid var(--link); border-radius:5px; padding:5px; font:13px var(--code) }
+.discussion-actions .ref-copy:hover { background:var(--hov) }
+.discussion-actions .discuss { color:var(--link) }
+.discussion-actions .discuss:hover { background:var(--blue) }
+.matrix-axis .discussion-actions { display:inline-flex; margin:2px 9px 2px 0; vertical-align:middle }
+.thread-tools { padding:10px 16px 0; justify-content:space-between }
+.thread-tools .category-line { padding:0; flex:1 1 auto }
+.thread-tools + .c-body { padding-top:10px }
+#discussion { border:1px solid var(--br); border-radius:12px; color:var(--ink); background:var(--bg); width:min(530px,94vw); max-height:90dvh; padding:0; box-shadow:0 12px 55px #1f232840 }
+#discussion::backdrop { background:#1f23286e }
+#discussion a.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; text-decoration:none; white-space:normal; text-align:center }
+#discussion a:focus-visible { outline:2px solid var(--link); outline-offset:2px }
+.discussion-id { margin:10px 0; justify-content:space-between }
+.discussion-id code { padding:5px 7px; user-select:all; font-size:13px }
+.starter { white-space:pre-wrap; padding:12px; background:var(--sub); border-radius:7px; line-height:1.6; font-size:13px; user-select:all }
+.copy-status { color:var(--link); font-size:13px }
+@media(max-width:760px) {
+  .discussion-actions button { min-height:32px }
+  .thread-tools { padding:8px 10px 0 }
+  .matrix-axis .discussion-actions { display:flex; margin:4px 0 }
+  #discussion .modal-actions>* { width:100%; min-height:38px }
+}

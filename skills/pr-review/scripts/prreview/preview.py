@@ -1,6 +1,7 @@
 """Prepare one bound draft per finding or consultation and render an offline, editable page."""
 
 import json
+import os
 from html import escape
 from collections import Counter, defaultdict
 from bisect import bisect_left
@@ -143,6 +144,24 @@ def read_drafts(raw, request):
     return drafts
 
 
+def _previous_labels(rows):
+    # Recreate the old digest exactly. Never loosen the input binding for
+    # changes to findings, their order, evidence or the author's assessment.
+    def original(s):
+        return nine.STORED_LABELS["A"] if s == nine.LABELS["A"] else s
+
+    return [dict(r, axisName=original(r["axisName"]), axes=list(map(original, r["axes"]))) for r in rows]
+
+
+def _discussion():
+    # The optional source-chat link is presentation metadata only. Keep it
+    # out of the draft packet, Markdown, logs and repository files.
+    thread = os.environ.get("CODEX_THREAD_ID", "")
+    require(re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", thread),
+            "現在の会話IDが取得できません。--link-chat を外すと新規チャットで相談できます。")
+    return thread
+
+
 def run_preview(run, args):
     data, info = results.build(run), load(run / "source.json")
     ids = [t["id"] for t in [*data["findings"], *data.get("consultations", [])]]
@@ -152,8 +171,14 @@ def run_preview(run, args):
     request = packet(data, rows)
     if args.packet:
         return json_text(request).rstrip()
-    drafts = read_drafts(_load_file(args.drafts, allow_stdin=True), request) if args.drafts else None
-    return render(run, info, data, rows, drafts)
+    drafts = None
+    if args.drafts:
+        raw = _load_file(args.drafts, allow_stdin=True)
+        if isinstance(raw, dict) and raw.get("fingerprint") != request["fingerprint"]:
+            request = packet(data, _previous_labels(rows))
+        drafts = read_drafts(raw, request)
+    thread = _discussion() if getattr(args, "link_chat", False) else None
+    return render(run, info, data, rows, drafts, thread=thread)
 
 
 def _files(run, info):
@@ -242,6 +267,17 @@ def model(info, data, rows, drafts, files):
         questions=data["questions"], omitted=data["omitted"],
         unresolved=[dict(id=c["id"], title=c["label"], reason=c["note"], refs=c["refs"])
                     for c in data.get("views", []) if c["result"] == "未確認"])
+    # The display order can change. Store decisions by the original item key
+    # and invalidate just the affected entries when the source or text changes.
+    previous = dict(output, reviews=_previous_labels(cards), axisNames=nine.STORED_LABELS,
+                    rules=[(k, v, text.replace(nine.LABELS["A"], nine.STORED_LABELS["A"]))
+                           for k, v, text in labels.RULES])
+    output["legacyFingerprint"] = digest(json_text(previous).encode())
+    output["storageId"] = digest(json_text([output[k] for k in ("run","repository","head","base")]).encode())
+    for c in cards:
+        c["revision"] = digest(json_text({k:v for k,v in c.items() if k not in ("num", "id")}).encode())
+    for note in output["unresolved"]:
+        note["title"] = nine.display_label(note["title"])
     output["fingerprint"] = digest(json_text(output).encode())
     return output
 
@@ -255,7 +291,7 @@ def _readonly(output):
         body = escape(c["body"]).replace("\n", "<br>")
         warning = f'<p class="warning">{escape(c["basis"])}</p>' if c.get("mockBlocked") else ""
         parts.append(f'<article class="panel"><span class="tag tag-{c["category"]}">{label}</span> '
-                     f'{escape(c["key"])}　{escape(c["axisName"])}'
+                     f'<code>{escape(output["run"])}/{escape(c["key"])}</code>　{escape(c["axisName"])}'
                      f'<h2>{escape(c["label"])}</h2>{warning}<p>{body}</p>'
                      f'<p class="muted">元の判定　{escape(c["state"])}　独立検証　{escape(c["verification"])}</p>'
                      '</article>')
@@ -272,10 +308,47 @@ def html(output):
             .replace("<!--READONLY-->", _readonly(output), 1))
 
 
-def render(run, info, data, rows, drafts):
-    output = model(info, data, rows, drafts, _files(run, info))
+def _reuse(text, request):
+    """Recover only the original drafts, and only for the exact same packet."""
+    match = re.search(r'<script type="application/json" id="input">(.*?)</script>', text, re.S)
+    if not match:
+        return None
+    try:
+        old = json.loads(match[1])
+        if not old.get("hasDrafts") or old.get("packetId") != request["fingerprint"]:
+            return None
+        drafts = []
+        for c in old["reviews"]:
+            impact, blank, mechanism, action = c["body"].split("\n")
+            if blank:
+                return None
+            drafts.append(dict(id=c["key"],title=c["label"],impact=impact,mechanism=mechanism,request=action))
+        return read_drafts(dict(fingerprint=old["packetId"], drafts=drafts), request)
+    except (AttributeError, KeyError, TypeError, ValueError, Problem):
+        return None
+
+
+def render(run, info, data, rows, drafts, *, thread=None):
     directory = run / "preview"
-    require(not directory.is_symlink(), "プレビューの保存先を確認してください。")
-    dest = directory / (output["fingerprint"][:20] + ".html")
-    atomic(dest, html(output))
+    dest = directory / "index.html"
+    require(not directory.is_symlink() and not dest.is_symlink() and (not dest.exists() or dest.is_file()),
+            "プレビューの保存先を確認してください。")
+    old = dest.read_text(encoding="utf8") if dest.is_file() else ""
+    request = packet(data, rows)
+    if drafts is None and old:
+        drafts = _reuse(old, request)
+    output = model(info, data, rows, drafts, _files(run, info))
+    output["packetId"] = request["fingerprint"]
+    if thread:
+        output["thread"] = thread
+    # Local trials use isolated run stores. Only pass an opaque path relative
+    # to the tool's own data folder, never an arbitrary workspace or username.
+    base = Path.home() / ".local/share/pr-review"
+    if run.parent.is_relative_to(base):
+        hint = run.parent.relative_to(base).as_posix()
+        if re.fullmatch(r"evidence/(?:[a-zA-Z0-9_-]{1,90}/){1,4}runs", hint):
+            output["storeHint"] = hint
+    content = html(output)
+    if old != content:
+        atomic(dest, content)
     return str(dest)

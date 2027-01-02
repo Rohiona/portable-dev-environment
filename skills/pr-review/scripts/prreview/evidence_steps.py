@@ -188,7 +188,7 @@ def validate(plan, packet, answers):
                 len(quote.splitlines()) == 1 and quote in item["body"] and
                 any(quote.strip() in line for line in anchors),
                 f"{name} の本文から根拠になる箇所を quote に引用してください。")
-        nine._reason(name, cell["axis"], cell["note"], EMPTY_REASON, reasons)
+        nine._reason(name, cell["axis"], cell["note"], EMPTY_REASON, reasons, wording=nine.labels(plan))
         require(nine._normalized(cell["note"]) != nine._normalized(quote),
                 f"{name} に引用と別に判断した理由を記入してください。")
 

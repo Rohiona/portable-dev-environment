@@ -8,7 +8,7 @@ from .core import require
 
 CATEGORIES = {"MUST": "MUST", "IMO": "IMO", "PROPOSAL": "PROPOSAL", "NITS": "NITS", "CHECK": "要確認"}
 RULES = [
-    ("A・C・D", "MUST", "現在の不具合・セキュリティ・性能。修正が必要と裏付けられる場合"),
+    ("A・C・D", "MUST", f"{nine.LABELS['A']}・セキュリティ・性能。修正が必要と裏付けられる場合"),
     ("B", "IMO", "潜在的な不具合。発生条件を明示し、予防策を相談する"),
     ("E・F・G", "IMO / PROPOSAL", "設計上の意見は IMO、具体的な改善案は PROPOSAL"),
     ("H・I", "IMO", "インターフェースの制約やテストで確認すべき点を相談する"),

@@ -156,6 +156,7 @@ def parser():
         q = command(k, "指摘・候補外・重複・機械の問いを全件照合して一覧表示")
         q.add_argument("--json", action="store_true", help="照合済みの一覧をJSONで返す")
     q = command("preview", "全件のコメント区分と文面を手元のHTMLで確認・編集")
+    q.add_argument("--link-chat", action="store_true", help="ローカルHTMLに現在のCodexの会話を開くリンクを付ける")
     q.add_argument("--assessment", metavar="JSON", help="同じ回・同じ版の独立検証記録")
     mode = q.add_mutually_exclusive_group()
     mode.add_argument("--packet", action="store_true", help="文面作成に必要な資料をJSONで表示")
@@ -170,9 +171,11 @@ def parser():
     for k, h in (
         ("more", "表示の詳細"),
         ("compare", "近い候補を手間ごとに比較"),
-        ("inspect", "指摘ID・問い番号・対象外の題の根拠を再確認"),
     ):
         command(k, h).add_argument("item")
+    q = sub.add_parser("inspect", help="指摘・設計相談・問い・候補外の根拠を再確認")
+    q.add_argument("run", metavar="REVIEW[/ITEM]", help="レビューID、またはプレビューからコピーしたID")
+    q.add_argument("item", nargs="?", metavar="ITEM", help="レビューIDと別に指定する場合の候補ID")
     actions = [*ui.ACTIONS, *board.ACT]
     for k, h in (
         ("choose", "本人が指定した確認済みの指摘IDだけに判断を記録"),
@@ -235,6 +238,11 @@ def history(run, item, folder):
 
 
 def dispatch(args):
+    if args.command == "inspect":
+        if args.item is None:
+            args.run, _, args.item = args.run.partition("/")
+        require(args.run and args.item and "/" not in args.item and "/" not in args.run,
+                "レビューID/候補ID または レビューID 候補ID を指定してください。")
     if hasattr(args, "run"):
         run = run_dir(args.run)
         if args.command == "usage" and args.collect:

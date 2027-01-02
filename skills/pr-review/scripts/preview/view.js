@@ -74,8 +74,13 @@ function toast(message) {
   noticeTimer = setTimeout(() => $("#notice").classList.remove("show"), 2700)
 }
 
-// Decisions belong only to this exact input. A file URL may have no local storage.
-const storageKey = "pr-review|preview-v1|" + d.fingerprint
+// Row numbers are display positions. Keep edits by review version and topic key;
+// an updated page may reorder the cards or assign a previous position to a new topic.
+const legacyKey = "pr-review|preview-v1|" + d.fingerprint
+const stable = typeof d.storageId === "string" && d.storageId &&
+  all.every(c => typeof c.revision === "string" && c.revision && c.key) &&
+  new Set(all.map(c => c.key)).size === all.length
+const storageKey = stable ? "pr-review|preview-v2|" + d.storageId : legacyKey
 let state = {
   items: Object.fromEntries(all.map(c => [c.id, {choice: "pending", body: c.body, category: c.category}])),
   finalized: null,
@@ -83,31 +88,49 @@ let state = {
 const record = c => state.items[c.id]
 const selected = () => all.filter(c => record(c).choice === "include")
 const total = key => key === "all" ? all.length : all.filter(c => record(c).choice === key).length
-function valid(saved) {
-  return saved?.items && (saved.finalized === null || Number.isFinite(saved.finalized)) && all.every(c => {
-    if (!Object.hasOwn(saved.items, c.id)) return false
-    const item = saved.items[c.id]
-    return typeof item?.body === "string" && allowed(item.category) &&
-      typeof item.choice === "string" && Object.hasOwn(choices, item.choice) &&
-      (item.choice !== "include" || canSave(item.body))
-  })
+
+function serialize(next) {
+  if (!stable) return JSON.stringify(next)
+  const items = Object.fromEntries(all.map(c => [c.key, {...next.items[c.id], revision: c.revision}]))
+  return JSON.stringify({items, finalized: next.finalized})
 }
 
-let previous, storageWarning = ""
+function restore(saved, legacy) {
+  if (!saved?.items || typeof saved.items !== "object" || Array.isArray(saved.items) ||
+      !(saved.finalized === null || Number.isFinite(saved.finalized))) throw Error()
+  const items = {...state.items}
+  let reset = 0
+  for (const c of all) {
+    const key = legacy ? c.id : c.key
+    const item = Object.hasOwn(saved.items, key) ? saved.items[key] : null
+    if (!legacy && item?.revision !== c.revision) {
+      reset++
+      continue
+    }
+    if (typeof item?.body !== "string" || !allowed(item.category) ||
+        typeof item.choice !== "string" || !Object.hasOwn(choices, item.choice) ||
+        (item.choice === "include" && !canSave(item.body))) throw Error()
+    const locked = c.mockBlocked && item.category !== "CHECK"
+    items[c.id] = {body: item.body, category: locked ? "CHECK" : item.category,
+                   choice: locked ? "pending" : item.choice}
+    if (locked) reset++
+  }
+  const changed = reset > 0 || Object.keys(saved.items).length !== all.length
+  state = {items, finalized: changed ? null : saved.finalized}
+  if (changed) updateNotice = reset ? "追加・変更された " + reset + " 件は未判断です。" : "候補が減りました。"
+  return changed
+}
+
+let previous, storageWarning = "", updateNotice = ""
 try {
   previous = localStorage.getItem(storageKey)
-  if (previous !== null) {
-    const saved = JSON.parse(previous)
-    if (!valid(saved)) throw Error()
-    for (const c of all) {
-      const item = saved.items[c.id]
-      if (c.mockBlocked && item.category !== "CHECK") {
-        item.category = "CHECK"
-        item.choice = "pending"
-        saved.finalized = null
-      }
-    }
-    state = saved
+  const old = stable && previous === null
+  const raw = old ? localStorage.getItem(legacyKey) ??
+    (d.legacyFingerprint ? localStorage.getItem("pr-review|preview-v1|" + d.legacyFingerprint) : null) : previous
+  if (raw !== null) {
+    const changed = restore(JSON.parse(raw), !stable || old)
+    // Persist invalidations so reintroducing a removed candidate cannot revive an approval.
+    if (stable && (changed || old)) store(state)
   }
   localStorage.setItem(storageKey + "|test", "1")
   localStorage.removeItem(storageKey + "|test")
@@ -123,13 +146,14 @@ function store(next) {
         toast("別のタブで更新されています。編集中の文面を控えて再読み込みしてください。")
         return false
       }
-      const json = JSON.stringify(next)
+      const json = serialize(next)
       localStorage.setItem(storageKey, json)
       previous = json
     } catch {
       storageWarning = "保存できませんでした。閉じる前に確定分をダウンロードしてください。"
     }
   }
+  if (next !== state) updateNotice = ""
   state = next
   return true
 }
@@ -151,21 +175,86 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1200)
 }
 
-async function copyText(text) {
+// Stable discussion IDs use the recorded topic key, never the visible position.
+// Build a command from validated identifiers only. No draft, title or PR code
+// enters the deep link, even when the text is edited in this browser.
+const discussion = $("#discussion")
+const reference = c => d.run + "/" + c.key
+function starter(c) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,85}$/.test(d.run) ||
+      !/^(?:[a-z0-9_-]+-[1-9][0-9]*|相談[1-9][0-9]*)$/.test(c.key)) return ""
+  const store = /^evidence\/(?:[a-zA-Z0-9_-]{1,90}\/){1,4}runs$/.test(d.storeHint || "") ?
+    "PR_REVIEW_RUNS=~/.local/share/pr-review/" + d.storeHint + " " : ""
+  return "レビュー候補 " + reference(c) + " について相談です。\n" +
+    "\u0060" + store + "pr-review inspect " + reference(c) + "\u0060 で根拠を確認し、" +
+    "実際の影響と今回の修正が必要かを教えてください。コードの変更や投稿はしないでください。"
+}
+
+function discussionActions(i) {
+  const c = all[i], id = reference(c)
+  return `<div class="discussion-actions">
+    ${button("copy-id:" + i, "候補IDをコピー　" + id,
+      "<code>" + h(c.key) + "</code>" + icon("copy", 13) + "IDをコピー", "ref-copy")}
+    ${starter(c) ? button("discuss:" + i, c.key + " についてCodexで相談",
+      icon("chat", 14) + "Codexで相談", "discuss", 'aria-haspopup="dialog"') : ""}
+  </div>`
+}
+
+function showDiscussion(i) {
+  const c = all[i], prompt = starter(c)
+  const current = typeof d.thread === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(d.thread)
+  const thread = current && prompt ? `<a class="btn return-chat" href="codex://threads/${h(d.thread)}"
+     data-paste="${i}" rel="noreferrer">相談文をコピーして元の会話を開く</a>` : ""
+  const fresh = prompt ? `<a class="btn primary new-chat" href="codex://threads/new?prompt=${h(encodeURIComponent(prompt))}"
+    rel="noreferrer">${icon("chat",15)}新しい会話で相談</a>` : ""
+  discussion.innerHTML = `<div class="modal-head row">
+    <strong id="discussion-title">Codexで相談</strong><span class="spacer"></span>
+    ${button("dismiss-chat","閉じる",icon("x"))}</div>
+    <div class="modal-in"><strong>${h(c.label)}</strong>
+      <div class="discussion-id"><code>${h(reference(c))}</code></div>
+      ${prompt ? `<p class="starter">${h(prompt)}</p>
+      <p class="muted small">新しい会話には相談文が入ります。${thread ? "元の会話では貼り付けてください。" : ""}送信はご自身で行います。画面での編集や採否は含みません。</p>
+      <p class="muted small">アプリが開かない場合は相談文をコピーして、チャットに貼り付けてください。</p>` : ""}
+      <div role="status" class="copy-status"></div></div>
+    <div class="modal-actions">${prompt ? button("copy-starter:"+i,"相談文をコピー",icon("copy",14)+"相談文をコピー","btn") : ""}
+      ${thread}${fresh}</div>`
+  if (!discussion.open) discussion.showModal()
+}
+
+async function copyText(text, message = "コピーしました", idButton = null) {
+  let ok = false
   try {
     await navigator.clipboard.writeText(text)
-    toast("コピーしました")
+    ok = true
   } catch {
     const box = document.createElement("textarea")
     box.value = text
     box.style.cssText = "position:fixed;left:-200vw"
-    ;(modal.open ? modal : document.body).append(box)
+    const parent = discussion.open ? discussion : modal.open ? modal : document.body
+    parent.append(box)
     box.select()
-    let ok = false
     try { ok = document.execCommand("copy") } catch {}
     box.remove()
-    toast(ok ? "コピーしました" : "コピーできませんでした。本文を選択してコピーしてください。")
   }
+  if (idButton) {
+    const actions = idButton.closest(".discussion-actions")
+    if (!actions?.isConnected) return
+    actions.querySelector(".manual-id")?.remove()
+    if (!ok) {
+      const field = document.createElement("input")
+      field.className = "manual-id"
+      field.readOnly = true
+      field.value = text
+      field.setAttribute("aria-label", "手動コピー用の候補ID")
+      actions.append(field)
+      field.focus()
+      field.select()
+      return toast("自動コピーができません。選択したIDをコピーしてください。")
+    }
+  }
+  const outcome = ok ? message : "コピーできませんでした。文字を選択してコピーしてください。"
+  if (discussion.open) discussion.querySelector(".copy-status").textContent = outcome
+  else toast(outcome)
 }
 
 function renderHeader() {
@@ -212,7 +301,7 @@ function summary() {
     button("review", help, icon(state.finalized ? "checked" : "list", 15) + reviewLabel + count(n),
       "btn primary review-btn", editing || !n ? "disabled" : "")
   $("#page").classList.toggle("wide", wide)
-  $("#statusbar").innerHTML = (state.finalized ?
+  $("#statusbar").innerHTML = (updateNotice ? `<span>${h(updateNotice)}</span>` : "") + (state.finalized ?
     `<span>${icon("checked", 14)} 確定済み ${h(new Date(state.finalized).toLocaleString("ja-JP"))}</span>` : "") +
     (storageWarning ? `<strong class="danger">${h(storageWarning)}</strong>` : "判断と編集はこのブラウザに保存") +
     '<span class="mobile">投稿なし</span>'
@@ -276,7 +365,7 @@ function matrix() {
     const c = all[i], {choice} = record(c)
     return `<div class="matrix-row" data-row="${i}"><div>
       ${button("jump:" + i, c.label, `<span class="serial">${pos(i)}</span>${h(c.label)}`, "row-title")}
-      <div class="matrix-axis">${h(c.key)}　${axis(c)} <span class="tone-${choice}">${choices[choice]}</span></div></div>
+      <div class="matrix-axis">${discussionActions(i)}${axis(c)} <span class="tone-${choice}">${choices[choice]}</span></div></div>
       ${labelPicker(i, true)}<div class="recom">${advice(c)}</div></div>`
   }
   return `<section class="matrix">
@@ -352,12 +441,12 @@ function review(i) {
   const status = item.choice === "include" && state.finalized ? "確定済み" : choices[item.choice]
   return `<article id="comment-${i}" data-id="${i}" class="thread ${active === i ? "current" : ""}">
     <div class="comment"><div class="c-head"><span class="avatar">${icon("bot")}</span>
-      <span class="muted serial">${h(c.key)}</span><strong>${h(c.label)}</strong>
+      <strong>${h(c.label)}</strong>
       <span class="badge tone-${item.choice}">${status}</span>
       ${item.body !== c.body ? '<span class="muted desktop">編集済み</span>' : ""}
       <span class="spacer"></span>${button("copy:" + i, "コメントをコピー", icon("copy", 15), "copy")}
       ${editingNow ? "" : button("edit:" + i, "コメントを編集", icon("pencil", 14) + "<span>編集</span>", "edit")}
-    </div>${labelPicker(i)}
+    </div><div class="thread-tools">${labelPicker(i)}${discussionActions(i)}</div>
     ${editingNow ? editBody(i) : `<div class="c-body">${previewText(labelled(item))}</div>`}
     ${editingNow ? "" : `<div class="c-foot"><span class="muted">未投稿</span><span class="spacer"></span>${decisionButtons(i)}</div>`}
     ${evidence(c)}</div></article>`
@@ -617,10 +706,20 @@ document.addEventListener("change", e => {
 })
 
 document.addEventListener("click", e => {
+  const link = e.target.closest("#discussion a[data-paste]")
+  if (link) {
+    const prompt = starter(all[Number(link.dataset.paste)])
+    if (prompt) copyText(prompt, "相談文をコピーしました。元の会話に貼り付けてください。")
+    return
+  }
   const b = e.target.closest("button[data-action]")
   if (!b) return
   const [act, key, opt] = b.dataset.action.split(":"), i = Number(key)
   const c = all[i]
+  if (act === "dismiss-chat") return discussion.close()
+  if (act === "copy-id") return copyText(reference(c), "候補IDをコピーしました　" + reference(c), b)
+  if (act === "discuss") return showDiscussion(i)
+  if (act === "copy-starter") return copyText(starter(c), "相談文をコピーしました")
   if (act === "back") return modal.close()
   if (act === "revise") {
     modal.close()
@@ -699,7 +798,7 @@ document.addEventListener("click", e => {
 })
 
 document.addEventListener("keydown", e => {
-  if (modal.open || e.isComposing) return
+  if (modal.open || discussion.open || e.isComposing) return
   if (editing && e.target.matches("textarea")) {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault()
@@ -718,7 +817,8 @@ window.addEventListener("beforeunload", e => {
 
 function openHash() {
   const key = location.hash.slice(1)
-  const i = all.findIndex(c => key === encodeURIComponent(c.id))
+  const i = all.findIndex(c => key === encodeURIComponent(c.id) ||
+    key === encodeURIComponent(c.key) || key === encodeURIComponent(reference(c)))
   if (i >= 0 && canLeave()) jump(i)
   else if (["grades", "files", "comments", "notes"].includes(key) && canLeave()) { tab = key; render() }
 }
