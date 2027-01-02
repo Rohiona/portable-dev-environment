@@ -148,7 +148,7 @@ def blocks(run, part):
     else:
         items.append((part, prepare.context_text(run, part, plan)))
         if nine.enabled(plan):
-            items.append(("9観点の書式", nine.guide()))
+            items.append((f"{len(nine.labels(plan))}観点の書式", nine.guide(plan)))
         items.append(
             (
                 "引き継ぎ",
@@ -218,13 +218,13 @@ def validate_part(run, part, payload):
     if "views" in payload:
         require(isinstance(payload["views"],dict), "views は項目番号で指定してください。")
         for cells in payload["views"].values():
-            require(isinstance(cells,dict), "9観点は A〜I で指定してください。")
+            require(isinstance(cells,dict), "views の各項目は観点ごとに指定してください。")
             for cell in cells.values():
-                require(isinstance(cell,dict), "9観点の入力が不正です。")
+                require(isinstance(cell,dict), "views の入力が不正です。")
                 if "topics" in cell:
                     links = cell["topics"]
                     require(isinstance(links,list) and all(isinstance(k,str) and k in keys for k in links),
-                            "9観点の対応先は今回の担当の指摘だけです。")
+                            "views の対応先は今回の担当の指摘だけです。")
                     cell["topics"] = [part + "-" + k for k in links]
     for c in checks:
         refs = c.get("findings", [])

@@ -44,7 +44,8 @@ it("chooses word", () => {
         cli.git("commit", "-q", "-m", "test only")
         key = cli.send("start", "--graph", "--base", "HEAD~", "--repo", cli.REPO, "--focus").split()[0]
         db = json.loads(cli.send("graph", key, "--json"))
-        self.assertEqual(db["schema"], 6)
+        self.assertEqual(db["schema"], 8)
+        self.assertGreater(db["whole"]["stats"]["repo"]["parsed"], 0)
         results = db["contracts"]
         for side in ("before","repo"):
             rec, = results["origins"][side]

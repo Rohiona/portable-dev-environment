@@ -201,6 +201,66 @@ export const Tag = ({title}) => {
         with self.assertRaises(core.Problem):
             self.verify()
 
+    def test_mock_state_never_becomes_a_product_failure(self):
+        self.write("src/count.ts", 'import Service from "adapter"\nexport const count = () => new Service().start()')
+        self.sync()
+        self.plan.update(test="src/regression.spec.ts", code="""
+let live = 0
+jest.mock("adapter", () => class { start(){live = 1} })
+test('empty', () => { count(); expect(live).toBe(0) })""")
+        failed = self.verify(batch(), batch(focus=True))
+        self.assertEqual(failed["state"], ev.UNKNOWN)
+        self.assertTrue(failed["proof"]["jest"]["red"])
+        self.assertIn("adapter", failed["reason"])
+        self.assertIn("模擬", failed["improvement"]["setup"])
+        self.assertTrue(failed["proof"]["mockGuard"]["blocked"])
+        from prreview import results
+        self.assertIsNone(results.regression(failed))
+        self.assertNotIn("comparison", failed["proof"])
+
+        # Historical passes are reclassified on read, never rewritten or executed.
+        record = self.run / "verification.jsonl"
+        legacy = dict(failed, state=ev.CONDITIONAL, proof={"jest": failed["proof"]["jest"]})
+        legacy.pop("improvement")
+        record.write_text(json.dumps(legacy) + "\n")
+        frozen = record.read_bytes()
+        self.execute.reset_mock()
+        rechecked = ev.history(self.run, self.board)["chat-1"]
+        self.assertEqual(rechecked["state"], ev.UNKNOWN)
+        self.assertEqual(record.read_bytes(), frozen)
+        self.execute.assert_not_called()
+        ev.record(self.run, self.board, "chat-1", defer="実物で確かめる")
+        self.assertTrue(ev.history(self.run,self.board)["chat-1"]["proof"]["mockGuard"]["blocked"])
+        self.plan["code"] = 'jest.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([])'
+        cleared = self.verify(batch(), batch(focus=True))
+        self.assertEqual(cleared["state"], ev.CONDITIONAL)
+        self.assertFalse(cleared["proof"]["mockGuard"]["blocked"])
+        self.assertEqual(improvements.tasks(self.run, self.board, ev.history(self.run, self.board)), [])
+
+    def test_original_suite_can_taint_a_clean_append_and_green_is_not_a_refutation(self):
+        self.write("src/count.test.ts", "jest.mock('./count', () => ({count: () => 1}))")
+        self.sync()
+        self.plan["code"] = 'test("empty", () => expect(count([])).toBe(0))'
+        for red in (True, False):
+            row = self.verify(([result("normal")], 0, {}), batch(red), batch(red, focus=True))
+            self.assertEqual(row["state"], ev.UNKNOWN)
+            self.assertEqual(row["proof"]["mockGuard"]["hazards"][0]["reason"], "target")
+            self.assertNotIn("outcome", row["proof"])
+
+    def test_guard_failure_and_quickjs_fixed_response_are_inconclusive(self):
+        with patch("prreview.mock_guard.run_child", side_effect=core.Problem("missing")):
+            row = self.verify(batch(), batch(focus=True))
+        self.assertEqual(row["state"], ev.UNKNOWN)
+        self.assertTrue(row["proof"]["mockGuard"]["blocked"])
+        self.write("src/count.ts", 'import {size} from "adapter"\nexport const count = data => size(data)')
+        self.sync()
+        spec = dict(entry="src/count.ts", mocks={"adapter": {"size": {"return": 1}}})
+        from prreview import mock_guard
+        proof = dict(repo=dict(sources={"src/count.ts": "used"}))
+        reason = mock_guard.check(self.run, self.info, self.tree, self.item, spec, proof)
+        self.assertIn("adapter", reason)
+        self.assertTrue(proof["mockGuard"]["blocked"])
+
     def test_existing_case_and_fresh_authorization_for_replay(self):
         r = self.verify(batch(), batch(focus=True))
         case = r["proof"]["jest"]

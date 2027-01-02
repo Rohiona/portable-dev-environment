@@ -51,14 +51,14 @@ export function run(row: {kind: string}) {
         saved = {p: p.read_bytes() for p in records}
         cells = answer["views"][item]
         missing = dict(cells)
-        del missing["I"]
+        del missing["J"]
         invalid = {
             "missing axis": missing,
-            "extra axis": dict(cells, J=dict(cells["A"], note="件数の上限が未定。")),
-            "blank": dict(cells, I=dict(cells["I"], note="  ")),
-            "generic": dict(cells, I=dict(cells["I"], note="問題なし")),
-            "repeated": dict(cells, I=dict(cells["I"], note=cells["A"]["note"])),
-            "bad reference": dict(cells, I=dict(cells["I"], refs=[99999])),
+            "extra axis": dict(cells, K=dict(cells["A"], note="件数の上限が未定。")),
+            "blank": dict(cells, J=dict(cells["J"], note="  ")),
+            "generic": dict(cells, J=dict(cells["J"], note="問題なし")),
+            "repeated": dict(cells, J=dict(cells["J"], note=cells["A"]["note"])),
+            "bad reference": dict(cells, J=dict(cells["J"], refs=[99999])),
             "forged aggregate": {axis: dict(cell, result="懸念なし") for axis, cell in cells.items()},
         }
         cli.send("submit", key, stdin={k: v for k, v in answer.items() if k != "views"}, result=2)
@@ -133,6 +133,8 @@ export function run(row: {kind: string}) {
         seen, tokens = [], {token}
         for _ in range(len(cards) + len(questions)):
             item, turn = self.ticket(current)
+            self.assertIn("J アクセシビリティ", current)
+            self.assertIn("A〜J", current)
             self.assertNotIn(item, seen)
             self.assertNotIn(turn, tokens)
             if item in cards:
@@ -162,7 +164,7 @@ export function run(row: {kind: string}) {
         work = run / "work.jsonl"
         saved = work.read_bytes()
         rows = lines(work)
-        del rows[-1]["views"][seen[-1]]["I"]
+        del rows[-1]["views"][seen[-1]]["J"]
         atomic(work, "".join(json.dumps(row) + "\n" for row in rows))
         cli.send("finish", key, result=2)
         self.assertFalse((run / "done.json").exists())
@@ -172,9 +174,10 @@ export function run(row: {kind: string}) {
         self.assertEqual(listing["change"], about["change"])
         self.assertCountEqual([row["id"] for row in listing["reviews"]], list(cards))
         self.assertCountEqual([row["id"] for row in listing["questions"]], list(questions))
-        expected = [f"{item}/{axis}" for item in [*cards, *questions] for axis in "ABCDEFGHI"]
+        expected = [f"{item}/{axis}" for item in [*cards, *questions] for axis in "ABCDEFGHIJ"]
         self.assertEqual([row["id"] for row in listing["views"]], expected)
         progress = listing["viewProgress"]
+        self.assertEqual(progress["axisCount"], 10)
         self.assertEqual(progress["expected"], len(expected))
         self.assertEqual(progress["recorded"], len(expected))
         self.assertEqual(progress["missing"], [])

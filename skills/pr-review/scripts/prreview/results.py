@@ -140,6 +140,8 @@ def _finding(event, proof, task, decision, fallback):
                sequence=body.get("happens") or body.get("now"), undecided=body.get("undecided"),
                reason=proof["reason"] if proof else None,
                evidence=evidence.show(proof) if proof else None)
+    if proof and proof["proof"].get("mockGuard", {}).get("blocked"):
+        row["mockBlocked"] = True
     if case:
         row["regression"] = case
     elif state == evidence.UNKNOWN and proof and proof["proof"].get("jest", {}).get("red"):
@@ -236,7 +238,7 @@ def verify_ids(data, expected):
         field = "key" if key == "aliases" else "id"
         reconcile(key, ids, (row[field] for row in data[key]))
         if key == "views":
-            require(ids == [row["id"] for row in data[key]], "9観点の記録順が一致しません。")
+            require(ids == [row["id"] for row in data[key]], "観点別の記録順が一致しません。")
 
 
 def view_counts(data):
@@ -245,7 +247,7 @@ def view_counts(data):
     counts = Counter(row["result"] for row in rows)
     require(not progress["missing"] and progress["expected"] == progress["recorded"] == len(rows)
             and counts.keys() <= {"論点", "未確認", "懸念なし", "対象外"}
-            and counts == Counter(progress["outcomes"]), "9観点の記録と集計が一致しません。")
+            and counts == Counter(progress["outcomes"]), "観点別の記録と集計が一致しません。")
     return counts
 
 
@@ -357,22 +359,24 @@ def render(data):
                    f"解析の未解決 {coverage['gaps']}件、未割当 {coverage['unassigned']}件。")
         if "dryShapes" in coverage:
             out.append(f"DRYの構文比較 {coverage['dryShapes']}組。全箇所は context {data['run']} dry で確認できます。")
-        scope = "9観点はカードと問いごとに記録します。" if "viewProgress" in data else "判定はカード単位です。"
+        scope = (f"{data['viewProgress']['axisCount']}観点はカードと問いごとに記録します。"
+                 if "viewProgress" in data else "判定はカード単位です。")
         out.append(f"{scope}元の資料は context {data['run']} ledger、"
                    f"各カードの根拠は context {data['run']} E番号 で確認できます。")
     if "viewProgress" in data:
         progress = data["viewProgress"]
         counts = view_counts(data)
-        out.append(f"\n9観点の記録 {progress['recorded']}/{progress['expected']}件　"
+        title = f"{progress['axisCount']}観点"
+        out.append(f"\n{title}の記録 {progress['recorded']}/{progress['expected']}件　"
                    f"論点 {counts['論点']}件、未確認 {counts['未確認']}件、"
                    f"懸念なし {counts['懸念なし']}件、対象外 {counts['対象外']}件。")
         out.append(f"懸念なし・対象外は件数のみ表示します。全件の理由と根拠は pr-review list {data['run']} --json で確認できます。")
         emitted["views"] = []
         for outcome in ("論点", "未確認"):
-            section("views", "9観点・" + outcome,
+            section("views", title + "・" + outcome,
                     [r for r in data["views"] if r["result"] == outcome], view_text)
         details = (r["id"] for r in data["views"] if r["result"] not in ("懸念なし", "対象外"))
-        reconcile("9観点の明細", details, emitted.pop("views"))
+        reconcile(title + "の明細", details, emitted.pop("views"))
     if "consultations" in data:
         emitted["consultations"] = []
         section("consultations", "設計相談（対応要否と時期は相談）", data["consultations"],

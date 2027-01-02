@@ -85,7 +85,7 @@ def format_text(plan=None):
         name = "ordered-submit.md"
     from . import nine
     base = (ROOT.parent / "references" / name).read_text(encoding="utf8").strip()
-    return base + ("\n\n" + nine.guide() if plan and nine.enabled(plan) else "")
+    return base + ("\n\n" + nine.guide(plan) if plan and nine.enabled(plan) else "")
 
 
 def join(blocks):

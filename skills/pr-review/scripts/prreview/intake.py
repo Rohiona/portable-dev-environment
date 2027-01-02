@@ -744,7 +744,8 @@ def _unfinished(run, c):
     detail = ["未確定です。受理した内容は保存しました。"]
     ordered = "stepPending" in c
     if c.get("viewProgress", {}).get("missing"):
-        detail.append("9観点の未提出　" + "、".join(c["viewProgress"]["missing"]))
+        progress = c["viewProgress"]
+        detail.append(f"{progress['axisCount']}観点の未提出　" + "、".join(progress["missing"]))
     if c.get("stepPending"):
         detail.append("次の項目　" + c["stepPending"])
     if not ordered and not c["about"]:

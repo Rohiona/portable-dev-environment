@@ -50,7 +50,7 @@ class GraphIntegration(unittest.TestCase):
         self.assertIn("repo/src/new.ts:1", cli.send("context", key, "ledger"))
         plan = load(cli.RUNS / key / "input/plan.json")
         self.assertEqual(plan["extraction"]["coverage"]["dryShapes"], 1)
-        self.assertEqual(plan["extraction"]["coverage"]["viewCount"], 9)
+        self.assertEqual(plan["extraction"]["coverage"]["viewCount"], 10)
         self.assertNotIn("impact", plan)
 
     def test_empty_input_quoted_text_and_tampering(self):
@@ -103,6 +103,8 @@ export function run(row: {kind: string}) {
         key = brief.split()[0]
         self.assertNotEqual(old, key)
         self.assertIn("LadybugDB", brief)
+        self.assertIn("10観点", brief)
+        self.assertIn("J アクセシビリティ", cli.send("focus", key, "E1"))
         self.assertIn(key, cli.send(*args, "--graph", "--focus"))
         self.assertIn(old, cli.send(*args, "--impact"))
         run = cli.RUNS / key
@@ -165,6 +167,10 @@ export function run(row: {kind: string}) {
         submit = ("submit", key, "--part", "E1")
         cli.send(*submit, stdin=dict(worker, views={"E1": worker["views"]["E1"]}), result=2)
         cli.send(*submit, stdin=dict(worker, views=worker["views"] | views("E2")), result=2)
+        for owner in ("E1", question["id"]):
+            incomplete = deepcopy(worker)
+            del incomplete["views"][owner]["J"]
+            self.assertIn("未提出 J", cli.send(*submit, stdin=incomplete, result=2))
         self.assertFalse(lines(run / "work.jsonl"))
         self.assertFalse(lines(run / "review/chat/out.jsonl"))
         cli.send(*submit, stdin=worker)
@@ -187,7 +193,9 @@ export function run(row: {kind: string}) {
         self.assertIn("同じ入力", listing)
         self.assertIn("掲載漏れ 0件", listing)
         details = cli.send("context", key, "views")
-        for axis in ("A", "C", "D"):
+        self.assertIn("10観点の記録", details)
+        self.assertIn("J アクセシビリティ", listing)
+        for axis in ("A", "C", "D", "J"):
             self.assertIn(worker["views"]["E1"][axis]["note"], details)
         (run / "input" / graph.DB).unlink()
         self.assertIn("解析グラフ", cli.send("list", key, result=2))

@@ -177,7 +177,7 @@ def status(run):
                       f"設計相談 {c['consultations']}件。")
     if "viewProgress" in c:
         progress = c["viewProgress"]
-        result.append(f"9観点の記録 {progress['recorded']}/{progress['expected']}件　"
+        result.append(f"{progress['axisCount']}観点の記録 {progress['recorded']}/{progress['expected']}件　"
                       f"うち未確認 {progress['outcomes'].get('未確認', 0)}件。")
     if not (run / "done.json").exists():
         result.append(

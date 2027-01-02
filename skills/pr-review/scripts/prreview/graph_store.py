@@ -13,7 +13,7 @@ from .core import ENGINE, digest, require
 from .graph_projection import Graph, RELATIONS, MAX_RELATIONSHIPS
 
 VERSION = "0.24.1"
-SCHEMA = 6
+SCHEMA = 8
 SIDES = ("before", "repo")
 
 
@@ -52,7 +52,7 @@ def connection(file, *, read_only=True):
 
 def _bulk(conn, table, rows):
     # The worker owns the temporary directory; only constant table names enter COPY.
-    require((table == "V" or table in RELATIONS) and re.fullmatch("[A-Z_]+", table),
+    require((table in ("V", "INDEXES_AST") or table in RELATIONS) and re.fullmatch("[A-Z_]+", table),
             "グラフの表名が不正です。")
     filename = table + ".csv"
     with open(filename, "x", encoding="utf8", newline="") as output:
@@ -67,10 +67,11 @@ def _flags(kind, data):
     return bool(touched), complete
 
 
-def materialize(file, graphs):
+def materialize(file, graphs, *, stage=None, spec=None):
     """Create a new graph only. No concurrent writers or in-place schema updates."""
     graphs = tuple(graphs)
     require(tuple(g.rev for g in graphs) == SIDES, "新旧のグラフの版が不正です。")
+    from . import whole_store
     vertices = []
     edges = defaultdict(list)
     for graph in graphs:
@@ -97,7 +98,17 @@ def materialize(file, graphs):
                     execute(conn, f"CREATE REL TABLE `{rel}`(FROM V TO V)")
                     if edges[rel]:
                         _bulk(conn, rel, edges[rel])
+                stored = whole_store.insert(conn, stage, spec or {})
+                execute(conn, "CREATE REL TABLE INDEXES_AST(FROM V TO Ast)")
+                # Connect each existing review card to its snapshot file(s) on either side.
+                paths = {v["file"]: pk[nid] for nid, (kind, v) in graphs[1].vertices.items()
+                         if kind == "extract"}
+                rows = [(paths[name], node_id) for name, node_id in execute(
+                    conn, "MATCH (n:Ast) WHERE n.kind='File' RETURN n.file,n.id") if name in paths]
+                if rows:
+                    _bulk(conn, "INDEXES_AST", rows)
                 execute(conn, "CHECKPOINT")
+                return stored
         finally:
             os.chdir(previous)
 

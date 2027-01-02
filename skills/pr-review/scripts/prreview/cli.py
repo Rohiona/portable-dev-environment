@@ -100,7 +100,7 @@ def parser():
         "topic",
         nargs="?",
         default="overview",
-        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / graph / contracts / extract / E1 / views / ledger / impact / G01 / index / I01 / R001 / references / V001 / guide / P1 … / claims / units / questions",
+        help="overview / inventory / builds / ci / architecture / dry / slices / S1 / graph / contracts / whole / Q1 / extract / E1 / views / ledger / impact / G01 / index / I01 / R001 / references / V001 / guide / P1 … / claims / units / questions",
     )
     q.add_argument("--page", type=int, default=1)
     command("read", "変更前後の行を取り出す").add_argument(
@@ -153,6 +153,11 @@ def parser():
     for k in ("list", "resume"):
         q = command(k, "指摘・候補外・重複・機械の問いを全件照合して一覧表示")
         q.add_argument("--json", action="store_true", help="照合済みの一覧をJSONで返す")
+    q = command("preview", "全件のコメント区分と文面を手元のHTMLで確認・編集")
+    q.add_argument("--assessment", metavar="JSON", help="同じ回・同じ版の独立検証記録")
+    mode = q.add_mutually_exclusive_group()
+    mode.add_argument("--packet", action="store_true", help="文面作成に必要な資料をJSONで表示")
+    mode.add_argument("--drafts", metavar="JSON", help="全件の文面を照合して表示。- は標準入力")
     q = command("amend", "新しい事実で1件だけ訂正、または対象外の題を復帰。標準入力のJSONを使用")
     q.add_argument("item")
     q.add_argument("--reason", required=True)
@@ -322,6 +327,14 @@ def _dispatch(args):
         if ordered and not (run/"done.json").exists():
             if args.topic in ("questions", "extract"):
                 raise Problem("順送り中です。brief ID で現在の項目を取得してください。")
+            if re.fullmatch("Q[1-9][0-9]*", args.topic):
+                from . import whole
+                wanted = whole.question_id(plan, args.topic)
+                with lock(run / "review/.lock"):
+                    work = lines(run / "work.jsonl")
+                    current = sequence.pending(plan, work, run=run)
+                    require(wanted == current or any(row.get("step", {}).get("id") == wanted for row in work),
+                            "先の問いはまだ提示されていません。brief ID で続行してください。")
             if re.fullmatch("E[1-9][0-9]*", args.topic):
                 with lock(run / "review/.lock"):
                     records = lines(run / "work.jsonl")
@@ -335,8 +348,11 @@ def _dispatch(args):
     if c == "read":
         return "\n\n".join(f"{r}\n{prepare.read_range(run, r)}" for r in args.refs)
     with lock(run / "review/.lock"):
-        if (run / "done.json").exists() and c not in ("list", "resume", "status", "choose"):
+        if (run / "done.json").exists() and c not in ("list", "resume", "preview", "status", "choose"):
             intake.verify_receipt(run)
+        if c == "preview":
+            from .preview import run_preview
+            return run_preview(run, args)
         if c == "ui-preview":
             from .screen import preview
             from . import jest_policy

@@ -32,6 +32,9 @@ def snapshot(item, row):
         stage, todo = "本人が保留", "保留の理由と前回の検証条件を確認する"
     elif row["event"] == "reopen":
         stage, todo = "再調査", "再調査の理由に合わせて入力と対照を見直す"
+    elif row.get("proof", {}).get("mockGuard", {}).get("blocked"):
+        from .mock_guard import RETRY
+        stage, todo = evidence.UNDECIDED, RETRY
     elif (route := row.get("proof", {}).get("entry")) and (route.get("gap") or route.get("missing")
             or (not route.get("checks") and reason.startswith(evidence.UNDECIDED))):
         from .entry_slice import hint

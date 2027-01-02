@@ -206,12 +206,14 @@ def collect(conn, g, plan):
     kinds = KINDS + ("dryShapes",) if shapes else KINDS
     order = sorted(idx.by_kind["extract"], key=lambda n:idx.data[n]["order"])
     common, = idx.by_kind["extract_scope"]
-    if idx.by_kind["review_axis"] or idx.data.get("contract_scope/root", {}).get("schema", 0) >= nine.SCHEMA:
+    schema = idx.data.get("contract_scope/root", {}).get("schema")
+    if idx.by_kind["review_axis"] or schema in nine.BY_SCHEMA:
+        require(schema in nine.BY_SCHEMA, "グラフの観点の版が不明です。")
+        labels = nine.BY_SCHEMA[schema]
         for owner in order + [common]:
             rows = idx.children(owner, "REQUIRES_VIEW")
-            require(len(rows) == len(nine.LABELS) and
-                    {r["code"]: r["label"] for r in rows} == nine.LABELS,
-                    "グラフの必須9観点が一致しません。")
+            require(len(rows) == len(labels) and {r["code"]: r["label"] for r in rows} == labels,
+                    f"グラフの必須{len(labels)}観点が一致しません。")
     require(set(members) <= set(order) | {common} and not members[common].intersection(
         set().union(*(members[n] for n in order))), "参照先の割り当てが不正です。")
     for n in order + [common]:
@@ -328,7 +330,7 @@ def describe(run, info, plan):
              "判断できないものは未確認に残します。",
              f"context {run.name} ledger で割り当てを確認。元の差分は P番号、影響は G番号、比較は I・R番号。"]
     if nine.enabled(plan):
-        lines.append(f"各カードと各問いに9観点を提出します。合計{count['viewCount']}欄。概要は前提の確認だけです。")
+        lines.append(f"各カードと各問いに{len(nine.labels(plan))}観点を提出します。合計{count['viewCount']}欄。概要は前提の確認だけです。")
     if "dryShapes" in count:
         lines.append(f"DRYの構文比較 {count['dryShapes']}組。全箇所は context {run.name} dry で確認できます。")
     if ex.get("delivery") == "ordered":

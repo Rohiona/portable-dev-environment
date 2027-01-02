@@ -21,7 +21,7 @@ cd ~/Projects/portable-dev-environment
 | `skills/architecture-check` | TypeScript・JavaScript の依存方向・配置・責務を検査し、ベースラインや Git の分岐点から増えた違反を報告する | `~/.claude/skills/`（Codex でも使うなら `~/.agents/skills/` にもリンク） |
 | `skills/codex` | Codex CLI にコード生成・編集・レビューを任せるスキル | `~/.claude/skills/` |
 | `skills/graphviz-diagram-drawer` | 設計書に載せる図を、Graphviz の DOT で決まった体裁に描き、SVG にして HTML に埋め込む | `~/.claude/skills/` |
-| `skills/pr-review` | PR や手元のコミットをグラフでたどり、9観点でレビューする。未確認の項目や候補外の理由も一覧に残す。[仕組みの図解](skills/pr-review/README.md) | [専用の導入手順](skills/pr-review/README.md#導入) |
+| `skills/pr-review` | PR や手元のコミットをグラフでたどり、10観点でレビューする。未確認の項目や候補外の理由も一覧に残す。[仕組みの図解](skills/pr-review/README.md) | [専用の導入手順](skills/pr-review/README.md#導入) |
 | `skills/local-diff` | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出すスキル | `~/.claude/skills/` |
 | `skills/memory` | セッションをまたぐ記録と、意味の近さでの検索（SQLite + ChromaDB） | `~/.claude/skills/` |
 | `skills/pr-adr-comments` | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `~/.claude/skills/`（Codex でも使うなら `~/.codex/skills/` にもリンク） |

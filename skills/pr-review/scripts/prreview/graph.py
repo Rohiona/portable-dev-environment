@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from . import contract_report, extraction, nine
+from . import contract_report, extraction, nine, whole
 from .core import ROOT, Problem, atomic, digest, load, node_env, require, run_child
 from .graph_store import SCHEMA, encode
 
@@ -19,7 +19,7 @@ def _artifacts(root):
     return {name: load(root / name) for name in ARTIFACTS if (root / name).is_file()}
 
 
-def _invoke(root, data=None):
+def _invoke(root, data=None, *, verification=None):
     deps = ROOT.parent / ".deps"
     env = node_env()
     runtime = Path(os.environ.get("PR_REVIEW_GRAPH_PYTHON", sys.executable))
@@ -32,16 +32,22 @@ def _invoke(root, data=None):
     with tempfile.TemporaryDirectory(prefix="review-db-") as tmp:
         stage = Path(tmp)
         mode = "read" if data is None else "build"
-        if data is not None:
-            atomic(stage / "request.json", encode(data))
+        if verification is not None:
+            mode = "verification"
+            atomic(stage / "request.json", verification)
+        elif data is not None:
+            spec = whole.scan(root, stage, data["artifacts"], data["changes"])
+            atomic(stage / "request.json", encode(dict(data, whole=spec)))
         try:
             run_child([runtime, "-I", "-B", "-S", ROOT / "graph_worker.py", mode,
-                       (root / DB).absolute(), stage], env=env, cwd=stage, seconds=120)
+                       (root / DB).absolute(), stage], env=env, cwd=stage, seconds=180)
         except (Problem, OSError) as exc:
             if (stage / "error.txt").is_file():
                 raise Problem((stage / "error.txt").read_text(encoding="utf8")) from exc
             raise Problem(f"グラフの{'作成' if data else '復元'}に失敗しました。{exc} {SETUP}") from exc
         result = load(stage / "response.json")
+    if verification is not None:
+        return result
     require(encode(result["artifacts"]) == encode(_artifacts(root)), "グラフと入力の解析資料が一致しません。")
     return _plan(result["plan"], result["summary"])
 
@@ -65,12 +71,14 @@ def _plan(plan, summary):
                                       sites=[dict(ref=r) for r in refs], focus=True))
     if "contracts" in summary:
         plan["questions"].extend(contract_report.questions(summary["contracts"]))
+    if "whole" in summary:
+        plan["questions"].extend(whole.questions(summary["whole"]))
     if summary.get("extraction") is not None:
         extraction.finalize(summary["extraction"], plan["questions"])
         plan["extraction"] = summary["extraction"]
-        if summary["schema"] >= nine.SCHEMA:
-            nine.prepare(plan["extraction"], plan["questions"])
     plan["graph"] = summary
+    if nine.enabled(plan):
+        nine.prepare(plan)
     return plan
 
 
@@ -92,9 +100,19 @@ def build(root, plan, facts, changes=None, delivery=None):
     return compact(_invoke(root, dict(plan=plan, facts=facts, changes=changes or [], delivery=delivery, artifacts=_artifacts(root))))
 
 
+def file_digest(path):
+    # The full AST can be substantially larger than the compact review plan.
+    import hashlib
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def check_file(run, info):
     db = run / "input" / DB
-    require(db.is_file() and not db.is_symlink() and digest(db.read_bytes()) == info.get("graph_sha256"),
+    require(db.is_file() and not db.is_symlink() and file_digest(db) == info.get("graph_sha256"),
             "解析グラフが見つからないか、保存時から変わっています。")
 
 
@@ -106,7 +124,7 @@ def check_plan(run, plan):
     require(not path.is_symlink() and (not expected or digest(path.read_bytes()) == expected),
             "入力の解析記録が変わっています。")
     if "extraction" in plan:
-        require(plan.get("graph", {}).get("schema") in (5, SCHEMA), "抽出形式が一致しません。")
+        require(plan.get("graph", {}).get("schema") in (5, 6, 7, SCHEMA), "抽出形式が一致しません。")
         extraction.validate(plan)
         if nine.enabled(plan):
             nine.validate_plan(plan)
@@ -116,7 +134,7 @@ def expand(run):
     """Recover detail on explicit demand. No backfilling or updating old sessions."""
     root = run / "input"
     plan = load(root / "plan.json")
-    require(plan.get("graph", {}).get("schema") in (1, 2, 3, 4, 5, SCHEMA),
+    require(plan.get("graph", {}).get("schema") in (1, 2, 3, 4, 5, 6, 7, SCHEMA),
             "対応するグラフがありません。start --graph で準備してください。")
     check_plan(run, plan)
     result = _invoke(root)
@@ -155,4 +173,6 @@ def describe(summary):
         messages.extend(contract_report.summary(reports))
         messages.extend(contract_report.supplements(reports["repo"]))
         messages.append("制約とテストの根拠は context ID contracts。")
+    if "whole" in summary:
+        messages.extend(whole.overview(summary["whole"]))
     return messages

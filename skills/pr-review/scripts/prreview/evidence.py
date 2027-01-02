@@ -633,10 +633,16 @@ def evaluate(run, info, item, spec, proof, *, jest_repo=None, previous=None):
         proof["fallback"] = jest_policy.allow(run, info, ui.get("entry"), previous, jest_repo)
     if "ui" in spec:
         from .screen import verify
-        return verify(run, info, tree, item, spec, proof)
-    if "build" in spec:
+        result = verify(run, info, tree, item, spec, proof)
+    elif "build" in spec:
         return bundle(run, info, tree, item, spec, proof)
-    return behavior(run, info, tree, item, spec, proof)
+    else:
+        result = behavior(run, info, tree, item, spec, proof)
+    from . import mock_guard
+    if result[0] in (PASS, CONDITIONAL, REFUTED) and mock_guard.applies(spec, proof):
+        if reason := mock_guard.check(run, info, tree, item, spec, proof):
+            return UNKNOWN, reason
+    return result
 
 
 def policy(run):
@@ -670,7 +676,8 @@ def history(run, board):
         if "receipt" in done:
             require(done.get("verification_ids") == [r["id"] for r in records],
                     "検証の記録に欠落または順番の不一致があります。元の履歴を確認してください。")
-    return latest
+    from . import mock_guard
+    return {k: mock_guard.legacy(run, info, board["X"][k], row) for k, row in latest.items()}
 
 
 def state(row):
@@ -728,7 +735,7 @@ def show(row):
             f"{target}　期待 {short(spec['problem']['expected'])}、"
             f"観測 {short(proof['repo']['actual'])}、対照 {short(proof['repo']['control'])}"
         )
-    if "comparison" in proof:
+    if "comparison" in proof and not proof.get("mockGuard", {}).get("blocked"):
         s.append("前後比較 " + proof["comparison"])
         if "comparison_reason" in proof:
             s.append("変更前の制約 " + proof["comparison_reason"])
@@ -785,6 +792,8 @@ def record(run, b, key, spec=None, *, replay=False, reopen=None, defer=None, jes
         require(unfinished(prev), "検証で結論が出ていない指摘だけを保留にできます。")
         spec = prev["plan"]
         event, verdict = "defer", UNKNOWN
+        if prev["proof"].get("mockGuard", {}).get("blocked"):
+            proof["mockGuard"] = prev["proof"]["mockGuard"]
         reason = "本人の判断で保留　" + clean(defer) + "　保留前　" + prev["reason"][:400]
     else:
         if replay:

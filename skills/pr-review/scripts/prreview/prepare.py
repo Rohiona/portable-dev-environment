@@ -32,7 +32,7 @@ TS = (".ts", ".tsx", ".mts", ".cts")
 CHUNK = 12000
 
 
-def numbered(patch, paths):
+def numbered(patch, paths, *, collect_diff=None):
     # Use Git's old and new names rather than parsing a possibly ambiguous space in a path.
     parts = PART.split(patch)[1:]
     require(len(parts) == len(paths), "差分のファイル数と対象数が違います。保存を中止しました。")
@@ -44,16 +44,26 @@ def numbered(patch, paths):
         added = deleted = 0
         machine = ["===== " + f]
         display = []
+        hunks = []
         for line in content.split("\n"):
             m = HUNK.match(line)
             if m:
                 old, new = map(int, m.groups())
                 machine.append("…")
                 display.append(line)
+                if collect_diff is not None:
+                    hunks.append(dict(header=line, lines=[]))
                 continue
             if old is None or not line or line[0] not in "+- ":
                 continue
             tag = line[0]
+            if collect_diff is not None:
+                row = dict(t=tag, s=line[1:])
+                if tag != "+":
+                    row["o"] = old
+                if tag != "-":
+                    row["n"] = new
+                hunks[-1]["lines"].append(row)
             if tag == "-":
                 deleted += 1
                 machine.append("     - " + line[1:])
@@ -64,6 +74,8 @@ def numbered(patch, paths):
                 display.append(f"{tag}{new:5} {line[1:]}")
             old += tag != "+"
             new += tag != "-"
+        if collect_diff is not None:
+            collect_diff.append(dict(path=f, hunks=hunks, additions=added, deletions=deleted))
         if not display:
             display = ["[空のファイル、モード変更、または本文を表示できない差分]"]
         files.append((f, added, deleted, "\n".join(machine), "\n".join(display)))
@@ -272,8 +284,8 @@ def materialize(root, info, plan):
             )},
         )
     if "graph" in plan:
-        from .graph import DB
-        info["graph_sha256"] = digest((inputs / DB).read_bytes())
+        from .graph import DB, file_digest
+        info["graph_sha256"] = file_digest(inputs / DB)
     atomic(root / "source.json", info)
 
 
@@ -454,6 +466,10 @@ def context_text(run, topic, plan=None):
                                         for c in cards) or "抽出対象なし"
                 return extraction.text(plan["extraction"], topic) + nine.prompt(plan,topic)
             return extraction.text(plan["extraction"], topic)
+        if topic == "whole" or re.fullmatch("Q[1-9][0-9]*", topic):
+            from . import whole
+            full = graph.expand(run)
+            return whole.details(full, topic)
         if topic == "ledger":
             return extraction.ledger_text(graph.expand(run))
         if topic in ("units", "index", "references", "impact", "contracts", "slices") or re.fullmatch("[GIRSV][0-9]+",topic):

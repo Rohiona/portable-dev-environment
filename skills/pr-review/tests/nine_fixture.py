@@ -12,6 +12,7 @@ def views(*items, value="温度別の件数"):
         "G": f"{value}の選択と画面への表示をどこで分けるか設計が不明。",
         "H": f"呼び出し側が{value}の既定値をどう解釈するか不明。",
         "I": f"未知の kind で{value}を検証するテストがあるか確認できない。",
+        "J": f"{value}の更新が読み上げでも伝わるかを確認できない。",
     }
     return {item: {axis: dict(result="未確認", note=reason, refs=[1])
                    for axis, reason in reasons.items()} for item in items}

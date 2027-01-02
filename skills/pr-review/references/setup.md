@@ -1,6 +1,6 @@
 # PRレビューの導入と移行
 
-9観点のレビューには、[LadybugDB が対応する macOS または Linux](graph-setup.md#必要な環境) で CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git（`--no-lazy-fetch` 対応版）、ripgrep を用意する。CLI 単体は Python 3.10 以上で動く。GitHub の PR を読むときは `gh auth status` を確認し、ログイン済みのアカウントを使う。手元の比較と練習に GitHub は不要。
+10観点のレビューには、[LadybugDB が対応する macOS または Linux](graph-setup.md#必要な環境) で CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git（`--no-lazy-fetch` 対応版）、ripgrep を用意する。CLI 単体は Python 3.10 以上で動く。GitHub の PR を読むときは `gh auth status` を確認し、ログイン済みのアカウントを使う。手元の比較と練習に GitHub は不要。
 
 ## 導入
 
@@ -38,7 +38,7 @@ Python の配布ファイルを持ち込む場合は、対象の環境・固定�
 
 ## 依存関係の点検と更新
 
-`git pull --ff-only` で更新したら、このツールのリポジトリのルートで次を実行する。旧版から初めて9観点のレビューに切り替える場合も同じ。登録済みのリンクやレビュー記録は維持される。
+`git pull --ff-only` で更新したら、このツールのリポジトリのルートで次を実行する。旧版から初めて10観点のレビューに切り替える場合も同じ。登録済みのリンクやレビュー記録は維持される。
 
 ```sh
 python3 skills/pr-review/scripts/install.py --deps-only

@@ -57,6 +57,27 @@ class Extract(unittest.TestCase):
         with patch.object(graph_store,'execute',side_effect=[members[1:],[]]), self.assertRaises(Problem):
             extraction.collect(None,g,plan)
 
+    def test_graph_version_controls_the_required_edges(self):
+        from unittest.mock import patch
+        plan = dict(files=[dict(file="a.ts", added=0, deleted=0)], questions=[], impact={})
+        _, g = graph_projection.project(plan, dict(repo=dict(points=[], routes=[], contracts={})))
+        extraction.attach(g, [dict(file="a.ts", ranges=[])])
+        with patch.object(graph_store, "execute", return_value=[]):
+            extraction.collect(None, g, plan)
+            for owner in ("extract/0", "extract_scope/unassigned"):
+                edge = (owner, "REQUIRES_VIEW", "review_axis/J")
+                g.rels.remove(edge)
+                with self.subTest(owner=owner), self.assertRaisesRegex(Problem, "必須10観点"):
+                    extraction.collect(None, g, plan)
+                g.rels.add(edge)
+            # A graph saved before J was introduced has nine edges per owner.
+            g.rels = {edge for edge in g.rels if edge[2] != "review_axis/J"}
+            del g.vertices["review_axis/J"]
+            with self.assertRaisesRegex(Problem, "必須10観点"):
+                extraction.collect(None, g, plan)
+            g.vertices["contract_scope/root"][1]["schema"] = 6
+            extraction.collect(None, g, plan)
+
     def test_consecutive_reference_ranges_are_exact(self):
         self.assertEqual(extraction._compact(["R001","R002","R005"]), "R001〜R002、R005")
 

@@ -8,12 +8,17 @@ sys.path[:0] = [str(scripts), str(scripts.parent / ".deps/graph-python")]
 
 from prreview.core import Problem, atomic, load, require
 from prreview.graph_projection import project, recover
-from prreview import contract_graph, extraction
+from prreview import contract_graph, extraction, whole, whole_store
 from prreview.graph_queries import collect
 from prreview.graph_store import VERSION, SCHEMA, connection, encode, inventory, materialize, restore
 
 
 def process(mode, database, folder):
+    if mode == "verification":
+        from prreview.mock_graph import collect as collect_verification
+        with connection(database) as conn:
+            atomic(folder / "response.json", collect_verification(conn, **load(folder / "request.json")))
+        return
     require(mode in ("build", "read"), "未対応のグラフ操作です。")
     if mode == "build":
         data = load(folder / "request.json")
@@ -21,7 +26,9 @@ def process(mode, database, folder):
             data["facts"].setdefault(side, dict(points=[], routes=[], contracts={}))
         pair = project(data["plan"], data["facts"], data["artifacts"])
         extraction.attach(pair[1], data["changes"], data.get("delivery"))
-        materialize(database, pair)
+        spec = data["whole"]
+        pair[1].add("whole_scope", "root", stats=spec["stats"] if spec else {})
+        ast_counts = materialize(database, pair, stage=folder if spec else None, spec=spec)
     # All published results come from the closed and reopened file.
     with connection(database) as conn:
         graphs = restore(conn)
@@ -50,6 +57,14 @@ def process(mode, database, folder):
             summary["contracts"] = contract_graph.collect(conn, graphs)
         if schema >= 5:
             summary["extraction"] = extraction.collect(conn, graphs["repo"], plan)
+        if schema >= 8:
+            counts = whole_store.summary(conn)
+            if mode == "build":
+                require(counts == ast_counts, "全体グラフの保存前と再読込後の件数が一致しません。")
+            report = whole.collect(conn, database.parent, artifacts, graphs["repo"],
+                                   summary["extraction"], counts)
+            if report is not None:
+                summary["whole"] = report
     atomic(folder / "response.json", dict(plan=plan, artifacts=artifacts, summary=summary))
 
 

@@ -150,7 +150,7 @@ def guard(run, args, invoke):
     with lock(run / "review/.budget.lock"):
         # Even at a budget stop, the entire inventory must remain readable.
         # Reading it must not resume, stop or extend the verification clock.
-        if command in ("list", "resume", "libraries"):
+        if command in ("list", "resume", "preview", "libraries"):
             return invoke()
         tracked = path.exists() or (run / "verification.jsonl").exists()
         if not tracked and command not in VERIFY and command not in {"budget", "usage"}:

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>レビューのプレビュー</title>
+  <style>/*STYLES*/</style>
+</head>
+<body>
+  <div id="top"></div>
+  <div class="wrap">
+    <noscript><!--READONLY--></noscript>
+    <header id="heading"></header>
+    <nav id="tabs" aria-label="レビュー表示"></nav>
+    <div id="actions"></div>
+    <div id="statusbar" aria-live="polite"></div>
+    <div id="page">
+      <aside id="rail" aria-label="コメントとファイルの一覧"></aside>
+      <main id="view"></main>
+    </div>
+    <footer id="foot">この画面での編集と判断は手元にのみ保存されます。レビューの元の記録や GitHub には反映されません。</footer>
+  </div>
+  <dialog id="confirm" aria-labelledby="confirmation-title"></dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <script type="application/json" id="input">__DATA__</script>
+  <script>/*CODE*/</script>
+</body>
+</html>

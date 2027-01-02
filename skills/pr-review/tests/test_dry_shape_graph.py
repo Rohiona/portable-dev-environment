@@ -80,7 +80,7 @@ diff --git a/lib.ts b/lib.ts
         self.assertEqual(out["questions"], [])
         self.assertEqual(ex["coverage"]["questions"], 0)
         self.assertEqual(nine.items(out), ["E1", "E2", "E3"])
-        self.assertEqual(ex["coverage"]["viewCount"], 3 * 9)
+        self.assertEqual(ex["coverage"]["viewCount"], 3 * 10)
         left, right, lib = (extraction.text(ex, key) for key in ("E1", "E2", "E3"))
         for token in ("Z1", "lib.ts:21", "Z2", "right.ts:7"):
             self.assertIn(token, left)

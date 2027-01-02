@@ -28,7 +28,7 @@
 |---|---|---|---|---|
 | `architecture-check` | スキル | TypeScript・JavaScript の依存・配置・責務を検査し、新しく増えた違反を調べる | Python 3.10 以上、Node.js 22.5 以上、npm、Git | なし |
 | `codex` | スキル | Codex CLI にコード生成・編集・レビューを任せる | `codex` | なし |
-| `pr-review` | スキルと CLI | 変更と関連箇所をたどり、9観点で確認した結果を一覧にする | CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git、rg、LadybugDB、GitHub なら gh | [専用の導入手順](skills/pr-review/references/setup.md)を使う |
+| `pr-review` | スキルと CLI | 変更と関連箇所をたどり、10観点で確認した結果を一覧にする | CPython 3.11〜3.15、Node.js 20 以上、npm、uv または pip、Git、rg、LadybugDB、GitHub なら gh | [専用の導入手順](skills/pr-review/references/setup.md)を使う |
 | `local-diff` | スキル | push 前の変更を、プルリクエストの差分画面のような見た目でブラウザに出す | `node` | CLAUDE.md の「差分の URL」の節を入れると、ファイルを変えるたびに使われる |
 | `memory` | スキル | セッションをまたいで記録し、意味の近さで探す（SQLite + ChromaDB） | `uv`、`python3` | なし |
 | `pr-adr-comments` | スキル | PR の差分に、変更の理由を説明する ADR インラインコメントを作る・付ける | `gh` | なし |

@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import re
 from collections import Counter
 
-from . import entry_slice, evidence as ev, jest_policy, jest_runner, library_files, snapshot, test_targets
+from . import entry_slice, evidence as ev, jest_policy, jest_runner, library_files, mock_guard, snapshot, test_targets
 from .core import Problem, digest, require
 
 MAX_FILES = 64
@@ -190,13 +190,16 @@ def verify(run, info, tree, item, spec, proof, repo):
     if result == "MISSED_ENTRY":
         return ev.UNKNOWN, (f"Jest は RED ですが、{route['entry']} からの経路を確認できません。"
                             "通過を確認できない箇所　" + "、".join(route["missing"]))
+    if result == "RED":
+        case.update(red=True, expected=_label(plan["expected"]), received=_label(plan["received"]))
+    if reason := mock_guard.check(run, info, tree, item, spec, proof):
+        return ev.UNKNOWN, reason
     if result == "GREEN":
         proof["outcome"] = ev.NOT_SEEN
         return ev.UNKNOWN, "Jest の対象と対照が通りました。この条件で再現せず、他の条件は未確認です。"
     if result != "RED":
         proof["outcome"] = ev.CONTRARY
         return ev.UNKNOWN, "Jest の期待値または実測値が申告と異なります。検査の対象と条件を確認してください。"
-    case.update(red=True, expected=_label(plan["expected"]), received=_label(plan["received"]))
     if not spec["basis"]:
         return ev.UNKNOWN, "失敗は再現しましたが、期待する動作の根拠が未確認です。仕様を確認してください。"
     _before(run, info, tree, repo, plan, text, proof)
